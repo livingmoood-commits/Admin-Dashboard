@@ -8030,14 +8030,14 @@ function dFilterDebtCreditors_(){
   });
 }
 function dRenderDebtItemsPicker_(rowId, creditor, amount){
-  const items = (_debtOpenItemsByCreditor_()[creditor] || []);
+  const items = _debtOldestFirst_(_debtOpenItemsByCreditor_()[creditor] || []);
   openCardModal(`
     <div class="cd-head"><h3>📕 ${qEsc(creditor)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
-    <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">المبلغ اللي هيتسدد: <b style="color:var(--dark);">${fmt(amount)} ج</b> — شيّك على البنود اللي هتتسدد بيه (بالترتيب اللي بتشيّكهم بيه)</div>
+    <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">المبلغ اللي هيتسدد: <b style="color:var(--dark);">${fmt(amount)} ج</b> — بيتسدد من الإجمالي، الأقدم الأول (شيل العلامة لو عايز تستثني بند)</div>
     <div id="debt-items-list">
       ${items.map((d,i) => `
         <label class="print-opt-row" style="align-items:flex-start;">
-          <input type="checkbox" class="debt-item-cb" value="${qEsc(d.id)}" data-remaining="${d.remaining}" data-desc="${qEsc(d.desc)}" onchange="dUpdateDebtPreview_(${amount})">
+          <input type="checkbox" checked class="debt-item-cb" value="${qEsc(d.id)}" data-remaining="${d.remaining}" data-desc="${qEsc(d.desc)}" onchange="dUpdateDebtPreview_(${amount})">
           <span style="flex:1;">
             <span style="display:block;">${qEsc(d.desc || 'بدون وصف')}</span>
             <span style="font-size:11px;color:var(--muted);">الباقي: ${fmt(d.remaining)} ج${d.project ? ' — ' + qEsc(d.project) : ''}</span>
@@ -8050,6 +8050,7 @@ function dRenderDebtItemsPicker_(rowId, creditor, amount){
       <button class="btn btn-sm btn-primary" id="debt-confirm-btn" onclick="dConfirmDebtAllocation_(${rowId}, '${qEscJs(creditor)}', ${amount})" disabled>تأكيد السداد</button>
     </div>
   `);
+  dUpdateDebtPreview_(amount);
 }
 // بتحاكي منطق _applyDebtWaterfall_ في الباك إند بالظبط، عشان نعرض معاينة فورية
 // قبل الحفظ (السيرفر هو اللي هيطبّق الفعلي وقت الحفظ، ده بس للعرض).
@@ -10682,6 +10683,7 @@ function renderDebtsPage(debts){
             <datalist id="dbt-creditor-list">${Array.from(new Set(debts.map(d => d.creditor).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'ar')).map(c => `<option value="${qEsc(c)}">`).join('')}</datalist>
             <div class="field"><label>الوصف</label><input autocomplete="off" id="dbt_desc" placeholder="اختياري"></div>
           </div>
+          <div class="field"><label>التاريخ</label><input type="date" id="dbt_date" dir="ltr" value="${_debtToday_()}"></div>
           <div class="field"><label>المشروع <span style="font-weight:400;color:var(--muted);font-size:12px;">(لو الدين يخص مشروع — بيدخل في تكلفة المشروع)</span></label><select id="dbt_project">${_debtProjOptions('')}</select></div>
           <div class="form-row">
             <div class="field"><label>الإجمالي</label><input autocomplete="off" type="text" class="ltr-num" inputmode="numeric" id="dbt_total" placeholder="0" onkeypress="return /[0-9.]/.test(event.key)"></div>
@@ -10729,7 +10731,8 @@ function renderDebtsPage(debts){
       total: qNum(document.getElementById('dbt_total').value),
       paid: qNum(document.getElementById('dbt_paid').value),
       notes: document.getElementById('dbt_notes').value,
-      project: document.getElementById('dbt_project').value
+      project: document.getElementById('dbt_project').value,
+      date: document.getElementById('dbt_date').value || _debtToday_()
     };
     if (!debt.creditor){ msg.className='msg err'; msg.textContent='اسم الجهة الدائنة مطلوب'; btn.disabled=false; btn.textContent='حفظ الدين'; return; }
     try {
@@ -10740,7 +10743,7 @@ function renderDebtsPage(debts){
       const remaining = res.remaining != null ? res.remaining : (debt.total - debt.paid);
       _debtsCache = [{
         id: res.id, creditor: debt.creditor, desc: debt.desc, total: debt.total, paid: debt.paid,
-        remaining, date: todayStr(), lastPayment: debt.paid > 0 ? todayStr() : '',
+        remaining, date: debt.date, lastPayment: debt.paid > 0 ? _debtToday_() : '', payments: [],
         settled: !!res.settled, notes: debt.notes, project: debt.project
       }, ...(_debtsCache || [])];
       renderDebtsPage(_debtsCache);
@@ -10795,6 +10798,7 @@ function editDebtStart(id){
       <datalist id="dbt-creditor-list">${Array.from(new Set(_debtsCache.map(x => x.creditor).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'ar')).map(c => `<option value="${qEsc(c)}">`).join('')}</datalist>
       <div class="field"><label>الوصف</label><input autocomplete="off" id="ed_desc" value="${qEsc(d.desc||'')}"></div>
     </div>
+    <div class="field"><label>التاريخ</label><input type="date" id="ed_date" dir="ltr" value="${qEsc(d.date||'')}"></div>
     <div class="field"><label>المشروع</label><select id="ed_project">${_debtProjOptions(d.project)}</select></div>
     <div class="form-row">
       <div class="field"><label>الإجمالي</label><input autocomplete="off" type="text" class="ltr-num" inputmode="numeric" id="ed_total" value="${d.total}" onkeypress="return /[0-9.]/.test(event.key)"></div>
@@ -10814,6 +10818,7 @@ async function saveDebtEdit(id){
   if (!creditor){ msg.className='msg err'; msg.textContent='اسم الجهة الدائنة مطلوب'; return; }
   const debt = {
     id,
+    date: document.getElementById('ed_date').value,
     creditor,
     desc: document.getElementById('ed_desc').value.trim(),
     total: qNum(document.getElementById('ed_total').value),
@@ -10869,7 +10874,7 @@ function debtsGroupedHTML(debts){
   const paidAll = groups.reduce((s,g)=>s+g.paid, 0);
   const remainingAll = groups.reduce((s,g)=>s+g.remaining, 0);
   return `<div class="tbl-wrap"><table><thead><tr><th>الجهة</th><th>عدد البنود</th><th>الإجمالي</th><th>المسدد</th><th>الباقي</th></tr></thead>
-    <tbody>${groups.map((g,i) => `<tr class="clickable-row" style="cursor:pointer;" onclick="openDebtGroupDetail(${i})" title="دوس لعرض تفاصيل البنود">
+    <tbody>${groups.map((g,i) => `<tr class="clickable-row" style="cursor:pointer;" onclick="openDebtGroupDetail(${i})" title="دوس لفتح كشف الحساب والسداد">
       <td>${qEsc(g.creditor)}</td>
       <td style="text-align:center;">${g.count}</td>
       <td>${fmt(g.total)} ج</td>
@@ -10890,25 +10895,104 @@ function renderDebtsGrouped(debts){
   if (!box) return;
   box.innerHTML = debts.length ? debtsGroupedHTML(debts) : '<div class="empty">مفيش ديون مسجلة</div>';
 }
-// دوس على أي جهة في جدول "توحيد الجهات" → Pop فيه كل البنود التفصيلية بتاعة الجهة دي،
-// ودوس على أي بند فيها يفتحلك تعديله على طول (نفس زرار "تعديل" في الجدول اللي تحت)
+// ═══ كشف حساب الجهة: كل البنود (بالتاريخ) + سداد من الإجمالي (بيتوزع على الأقدم أولاً) ═══
+let _debtAccName = '';
+function _debtKey_(d){ return String(d.creditor || 'بدون جهة').trim() || 'بدون جهة'; }
+function _debtToday_(){
+  const n = new Date();
+  return n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0'); // تاريخ الجهاز المحلي مش UTC
+}
+// الأقدم الأول — نفس ترتيب السداد في السيرفر
+function _debtOldestFirst_(list){ return list.slice().reverse().sort((a,b) => String(a.date||'').localeCompare(String(b.date||''))); }
 function openDebtGroupDetail(i){
-  const g = _debtsGroupsCache[i]; if (!g) return;
-  const items = (_debtsCache||[]).filter(d => (String(d.creditor || 'بدون جهة').trim() || 'بدون جهة') === g.creditor);
-  const rows = items.length ? items.map(d => `
-    <div class="cd-list-row" style="cursor:pointer;" onclick="closeCardModal(); editDebtStart('${d.id}')">
-      <span class="n">${qEsc(d.desc || 'بدون وصف')}${d.settled ? ' <span class=\"pill dep\">مسدد</span>' : ''}</span>
-      <span class="p">${fmt(d.total)} ج${d.paid>0.01 ? ` — مسدد ${fmt(d.paid)} ج` : ''}</span>
-    </div>`).join('') : '<div class="empty">مفيش بنود</div>';
+  const g = _debtsGroupsCache[i]; if (g) openDebtAccount(g.creditor);
+}
+function openDebtAccountById(id){
+  const d = (_debtsCache||[]).find(x => x.id === id); if (d) openDebtAccount(_debtKey_(d), true);
+}
+function openDebtAccount(creditor, focusPay){
+  _debtAccName = creditor;
+  const items = _debtOldestFirst_((_debtsCache||[]).filter(d => _debtKey_(d) === creditor));
+  const total = items.reduce((s,d)=>s+d.total, 0);
+  const paid = items.reduce((s,d)=>s+d.paid, 0);
+  const remaining = total - paid;
+  const status = d => d.settled ? '<span class="pill dep">✔ اتسدد</span>'
+    : d.paid > 0.01 ? `<span class="pill exp">اتسدد ${fmt(d.paid)} — باقي ${fmt(d.remaining)}</span>`
+    : '<span class="pill exp">لسه</span>';
+  const rows = items.map(d => `<tr class="clickable-row" style="cursor:pointer;" title="دوس للتعديل" onclick="closeCardModal(); editDebtStart('${d.id}')">
+      <td style="white-space:nowrap;">${qEsc(d.date||'—')}</td>
+      <td>${qEsc(d.desc || 'بدون وصف')}${d.notes ? `<div style="font-size:11.5px;color:var(--muted);">${qEsc(d.notes)}</div>` : ''}</td>
+      <td>${qEsc(d.project || 'عام')}</td>
+      <td>${fmt(d.total)} ج</td>
+      <td>${status(d)}</td>
+    </tr>`).join('');
+  // الدفعة الواحدة بتتوزع على كذا بند — بنجمّعها تاني (نفس التاريخ والملاحظة) في سطر واحد
+  const map = {};
+  items.forEach(d => (d.payments||[]).forEach(p => {
+    const k = p.date + '|' + p.note;
+    if (!map[k]) map[k] = { date: p.date, note: p.note, amount: 0 };
+    map[k].amount += p.amount;
+  }));
+  const pays = Object.values(map).sort((a,b) => a.date.localeCompare(b.date));
+  const unlogged = paid - pays.reduce((s,p)=>s+p.amount, 0);
+  if (unlogged > 0.5) pays.unshift({ date: '', note: 'مسدد قديم من غير تاريخ', amount: unlogged });
+  const payRows = pays.map(p => `<tr><td style="white-space:nowrap;">${qEsc(p.date||'—')}</td><td>${fmt(p.amount)} ج</td><td>${qEsc(p.note||'—')}</td></tr>`).join('');
   openCardModal(`
-    <div class="cd-head"><h3>${qEsc(g.creditor)} (${items.length} بند)</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
-    <div style="font-size:13px;color:var(--muted);margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap;">
-      <span>الإجمالي: <b style="color:var(--dark);">${fmt(g.total)} ج</b></span>
-      <span>المسدد: <b style="color:var(--green);">${fmt(g.paid)} ج</b></span>
-      <span>الباقي: <b style="color:${g.remaining>0.01?'var(--red)':'var(--green)'};">${fmt(g.remaining)} ج</b></span>
+    <div class="cd-head"><h3>📕 حساب ${qEsc(creditor)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
+    <div style="font-size:14px;margin-bottom:12px;display:flex;gap:18px;flex-wrap:wrap;">
+      <span>الإجمالي: <b>${fmt(total)} ج</b></span>
+      <span>المسدد: <b style="color:var(--green);">${fmt(paid)} ج</b></span>
+      <span>الباقي: <b style="color:${remaining>0.01?'var(--red)':'var(--green)'};">${fmt(remaining)} ج</b></span>
     </div>
-    <div>${rows}</div>
+    ${remaining > 0.01 ? `
+    <div style="background:var(--cream);border-radius:10px;padding:12px;margin-bottom:14px;">
+      <div style="font-weight:700;margin-bottom:8px;">سداد من الإجمالي</div>
+      <div class="form-row">
+        <div class="field"><label>المبلغ</label><input type="text" id="pc-amount" class="ltr-num" dir="ltr" inputmode="decimal" placeholder="0" autocomplete="off" onkeydown="if(event.key==='Enter')submitCreditorPayment()"></div>
+        <div class="field"><label>التاريخ</label><input type="date" id="pc-date" dir="ltr" value="${_debtToday_()}"></div>
+      </div>
+      <div class="field"><label>ملاحظة (اختياري)</label><input type="text" id="pc-note" dir="auto" autocomplete="off" onkeydown="if(event.key==='Enter')submitCreditorPayment()"></div>
+      <button class="btn btn-primary" id="pc-btn" onclick="submitCreditorPayment()">سدد</button>
+    </div>` : ''}
+    <h4 style="margin:0 0 6px;">التفاصيل (${items.length})</h4>
+    <div class="tbl-wrap"><table><thead><tr><th>التاريخ</th><th>البند</th><th>المشروع</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${_currentPage === 'debts' ? `<button class="btn btn-sm btn-outline" style="margin-top:8px;" onclick="addDebtItemForAccount()">+ بند جديد للحساب ده</button>` : ''}
+    <h4 style="margin:16px 0 6px;">الدفعات</h4>
+    ${payRows ? `<div class="tbl-wrap"><table><thead><tr><th>التاريخ</th><th>المبلغ</th><th>ملاحظة</th></tr></thead><tbody>${payRows}</tbody></table></div>` : '<div class="empty">مفيش دفعات لسه</div>'}
   `);
+  document.getElementById('cardDetailBody').classList.add('cd-wide');
+  if (focusPay) setTimeout(()=>{ const el = document.getElementById('pc-amount'); if (el) el.focus(); }, 50);
+}
+function addDebtItemForAccount(){
+  closeCardModal();
+  const el = document.getElementById('dbt_creditor'); if (!el) return;
+  el.value = _debtAccName;
+  el.scrollIntoView({ behavior:'smooth', block:'center' });
+  document.getElementById('dbt_desc').focus({ preventScroll:true });
+}
+async function submitCreditorPayment(){
+  const btn = document.getElementById('pc-btn'); if (!btn || btn.disabled) return;
+  const creditor = _debtAccName;
+  const amount = qNum(document.getElementById('pc-amount').value);
+  const date = document.getElementById('pc-date').value;
+  const note = document.getElementById('pc-note').value.trim();
+  const remaining = (_debtsCache||[]).filter(d => _debtKey_(d) === creditor).reduce((s,d)=>s+d.remaining, 0);
+  if (!(amount > 0)) return showToast('اكتب مبلغ صحيح أكبر من صفر', 'error');
+  if (amount > remaining + 0.01) return showToast('المبلغ أكبر من الباقي (' + fmt(remaining) + ' ج)', 'error');
+  if (!date) return showToast('اختار تاريخ السداد', 'error');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>جاري السداد...';
+  try {
+    const res = await apiPost('payCreditor', { pay: { creditor, amount, date, note } });
+    if (res && res.success === false) throw new Error(res.error);
+    const { debts } = await apiGet('listDebts');
+    _debtsCache = debts || [];
+    if (_currentPage === 'debts') renderDebtsPage(_debtsCache); else goTo(_currentPage);
+    openDebtAccount(creditor);
+    showToast('✔ اتسجل السداد', 'success');
+  } catch(err){
+    btn.disabled = false; btn.textContent = 'سدد';
+    showToast('خطأ: '+(err.message||err), 'error');
+  }
 }
 function renderDebtsList(allDebts){
   const box = document.getElementById('debtsListBox');
@@ -10926,8 +11010,9 @@ function renderDebtsList(allDebts){
   const totalAll = debts.reduce((s,d)=>s+d.total, 0);
   const paidAll = debts.reduce((s,d)=>s+d.paid, 0);
   const remainingAll = debts.reduce((s,d)=>s+d.remaining, 0);
-  box.innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>الجهة</th><th>المشروع</th><th>الوصف</th><th>الإجمالي</th><th>المسدد</th><th>الباقي</th><th>الحالة</th><th></th></tr></thead>
+  box.innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>التاريخ</th><th>الجهة</th><th>المشروع</th><th>الوصف</th><th>الإجمالي</th><th>المسدد</th><th>الباقي</th><th>الحالة</th><th></th></tr></thead>
     <tbody>${debts.map(d=>`<tr>
+      <td style="white-space:nowrap;">${qEsc(d.date||'—')}</td>
       <td>${qEsc(d.creditor)}</td>
       <td>${d.project ? `<span class="pill" style="background:rgba(184,151,90,.15);color:var(--gold-dim);">${qEsc(d.project)}</span>` : '<span style="color:var(--muted);">عام</span>'}</td>
       <td>${qEsc(d.desc||'—')}${d.notes ? ` <button type="button" class="d-log-note-btn has-note" title="فيه ملاحظة — دوس لعرضها" onclick="toggleDebtNotePopover('${qEscJs(d.id)}', this)">📝</button>` : ''}</td>
@@ -10935,13 +11020,13 @@ function renderDebtsList(allDebts){
       <td style="color:${d.remaining>0.01?'var(--red)':'var(--green)'};font-weight:700;">${fmt(d.remaining)} ج</td>
       <td><span class="pill ${d.settled?'dep':'exp'}">${d.settled?'مسدد':'باقي'}</span></td>
       <td style="display:flex;gap:6px;">
-        ${!d.settled ? `<button class="btn btn-sm btn-outline" onclick="payDebtPrompt('${d.id}', ${d.remaining})">سداد</button>` : ''}
+        ${!d.settled ? `<button class="btn btn-sm btn-outline" onclick="openDebtAccountById('${d.id}')">سداد</button>` : ''}
         <button class="btn btn-sm btn-outline" onclick="editDebtStart('${d.id}')">تعديل</button>
         <button class="btn btn-sm btn-danger" onclick="deleteDebtConfirm('${d.id}')">حذف</button>
       </td>
     </tr>`).join('')}</tbody>
     <tfoot><tr class="tbl-totals-row">
-      <td colspan="3">الإجمالي (${debts.length})</td>
+      <td colspan="4">الإجمالي (${debts.length})</td>
       <td>${fmt(totalAll)} ج</td>
       <td>${fmt(paidAll)} ج</td>
       <td>${fmt(remainingAll)} ج</td>
@@ -10979,55 +11064,6 @@ function toggleDebtNotePopover(id, btnEl){
 document.addEventListener('click', e => {
   if (!e.target.closest('.d-log-note-btn') && !e.target.closest('#debt-note-popover')) closeDebtNotePopover();
 });
-function payDebtPrompt(id, remaining){
-  const d = (_debtsCache||[]).find(x => x.id === id); if (!d) return;
-  const n = new Date();
-  const today = n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0'); // تاريخ الجهاز المحلي مش UTC
-  openCardModal(`
-    <div class="cd-head"><h3>📕 سداد دين</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
-    <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">${qEsc(d.creditor||'')}${d.desc ? ' — ' + qEsc(d.desc) : ''} — الباقي: <b style="color:var(--dark);">${fmt(remaining)} ج</b></div>
-    <div class="field" style="margin-bottom:12px;"><label>المبلغ المسدد دلوقتي</label>
-      <input type="text" id="pd-amount" class="ltr-num" dir="ltr" inputmode="decimal" value="${remaining}" onkeydown="if(event.key==='Enter')submitDebtPayment('${id}')"></div>
-    <div class="field" style="margin-bottom:12px;"><label>تاريخ السداد</label>
-      <input type="date" id="pd-date" value="${today}" dir="ltr" onkeydown="if(event.key==='Enter')submitDebtPayment('${id}')"></div>
-    <div class="field" style="margin-bottom:16px;"><label>ملاحظة (اختياري)</label>
-      <input type="text" id="pd-note" dir="auto" placeholder="مثلًا: تحويل بنكي / كاش / دفعة أولى..." onkeydown="if(event.key==='Enter')submitDebtPayment('${id}')"></div>
-    <div class="q-confirm-btns">
-      <button class="btn btn-primary" id="pd-confirm-btn" onclick="submitDebtPayment('${id}')">تأكيد</button>
-      <button class="btn btn-outline" onclick="closeCardModal()">إلغاء</button>
-    </div>
-  `);
-  setTimeout(()=>{ const el = document.getElementById('pd-amount'); if (el){ el.focus(); el.select(); } }, 50);
-}
-async function submitDebtPayment(id){
-  const amount = qNum(document.getElementById('pd-amount').value);
-  const payDate = document.getElementById('pd-date').value;
-  const payNote = document.getElementById('pd-note').value.trim();
-  if (!(amount > 0)) return showToast('اكتب مبلغ صحيح أكبر من صفر', 'error');
-  if (!payDate) return showToast('اختار تاريخ السداد', 'error');
-  // ⚠️ إصلاح بطء "السداد بيتعلق": كانت 3 نداءات متتالية للسيرفر (listDebts للقراءة
-  // + updateDebt للحفظ + listDebts تاني جوه renderDebts) وكل نداء لـ Apps Script بياخد
-  // ثانية+ لوحده، فكان حاسس إنه "معلّق" لكذا ثانية من غير أي مؤشر إنه شغال. دلوقتي:
-  // (1) بنستخدم _debtsCache المحمّل بالفعل بدل نداء قراءة زيادة، (2) نداء واحد بس
-  // للحفظ (updateDebt)، (3) بعد الحفظ بنحدّث الكاش المحلي ونعيد الرسم من غيره نداء
-  // تاني، (4) توست فوري "جاري السداد..." عشان يبان إنه شغال مش واقف.
-  // ⚠️ إضافة: التاريخ (تلقائي النهارده وممكن يتغير) والملاحظة بيتبعتوا مع السداد
-  // وبيتسجلوا في الشيت (تاريخ في "آخر سداد" + الملاحظة كـ Note على نفس الخلية).
-  const d = (_debtsCache||[]).find(x => x.id === id); if (!d) return;
-  const newPaid = d.paid + amount;
-  const btn = document.getElementById('pd-confirm-btn'); if (btn) btn.disabled = true;
-  closeCardModal();
-  showToast('⏳ جاري السداد...');
-  try {
-    const res = await apiPost('updateDebt', { debt: { id, total: d.total, paid: newPaid, payDate, payNote } });
-    d.paid = newPaid;
-    d.remaining = res.remaining != null ? res.remaining : (d.total - newPaid);
-    d.settled = !!res.settled;
-    if (!d.lastPayment || payDate > d.lastPayment) d.lastPayment = payDate;
-    renderDebtsPage(_debtsCache);
-    showToast('✔ اتسجل السداد بنجاح', 'success');
-  } catch(err){ showToast('خطأ: '+(err.message||err), 'error'); }
-}
 async function deleteDebtConfirm(id){
   if (!(await openGenConfirm('متأكد إنك عاوز تمسح الدين ده؟', 'حذف الدين'))) return;
   try {
