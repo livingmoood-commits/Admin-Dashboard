@@ -10871,23 +10871,19 @@ function debtsGroupedHTML(debts){
   });
   const groups = Object.values(map).sort((a,b) => b.remaining - a.remaining || b.total - a.total);
   _debtsGroupsCache = groups; // مستخدمة في openDebtGroupDetail لما تدوس على أي صف
-  const totalAll = groups.reduce((s,g)=>s+g.total, 0);
-  const paidAll = groups.reduce((s,g)=>s+g.paid, 0);
   const remainingAll = groups.reduce((s,g)=>s+g.remaining, 0);
-  return `<div class="tbl-wrap"><table><thead><tr><th>الجهة</th><th>عدد البنود</th><th>الإجمالي</th><th>المسدد</th><th>الباقي</th></tr></thead>
+  return `<div class="tbl-wrap"><table><thead><tr><th>الجهة</th><th>عدد البنود</th><th>الدين</th><th></th></tr></thead>
     <tbody>${groups.map((g,i) => `<tr class="clickable-row" style="cursor:pointer;" onclick="openDebtGroupDetail(${i})" title="دوس لفتح كشف الحساب والسداد">
       <td>${qEsc(g.creditor)}</td>
       <td style="text-align:center;">${g.count}</td>
-      <td>${fmt(g.total)} ج</td>
-      <td>${fmt(g.paid)} ج</td>
       <td style="color:${g.remaining>0.01?'var(--red)':'var(--green)'};font-weight:700;">${fmt(g.remaining)} ج</td>
+      <td style="text-align:center;"><button type="button" class="btn btn-sm btn-danger" title="مسح كل ديون الجهة" onclick="event.stopPropagation(); deleteCreditorAll(_debtsGroupsCache[${i}].creditor)">🗑</button></td>
     </tr>`).join('')}</tbody>
     <tfoot><tr class="tbl-totals-row">
       <td>الإجمالي (${groups.length} جهة)</td>
       <td style="text-align:center;">${debts.length}</td>
-      <td>${fmt(totalAll)} ج</td>
-      <td>${fmt(paidAll)} ج</td>
       <td>${fmt(remainingAll)} ج</td>
+      <td></td>
     </tr></tfoot>
     </table></div>`;
 }
@@ -10959,6 +10955,7 @@ function openDebtAccount(creditor, focusPay){
       <div class="field"><label>ملاحظة (اختياري)</label><input type="text" id="pc-note" dir="auto" autocomplete="off" onkeydown="if(event.key==='Enter')submitCreditorPayment()"></div>
       <button class="btn btn-primary" id="pc-btn" onclick="submitCreditorPayment()">سدد</button>
     </div>` : ''}
+    <div style="margin-bottom:12px;"><button type="button" class="btn btn-sm btn-danger" onclick="deleteCreditorAll(_debtAccName)">🗑 مسح الجهة كلها</button></div>
     <h4 style="margin:0 0 6px;">التفاصيل (${open.length})</h4>
     ${open.length ? table(open) : '<div class="empty">مفيش بنود مفتوحة</div>'}
     ${_currentPage === 'debts' ? `<button class="btn btn-sm btn-outline" style="margin-top:8px;" onclick="addDebtItemForAccount()">+ بند جديد للحساب ده</button>` : ''}
@@ -10984,6 +10981,34 @@ async function deleteDebtItem(id){
     } catch(err){ showToast('خطأ: '+(err.message||err), 'error'); }
   }
   openDebtAccount(creditor);
+}
+// مسح كل بنود الجهة (المفتوح + الأرشيف)
+let _debtDeletingCreditor = false;
+async function deleteCreditorAll(creditor){
+  if (_debtDeletingCreditor) return;
+  const items = (_debtsCache||[]).filter(d => _debtKey_(d) === creditor);
+  if (!items.length) return;
+  closeCardModal();
+  const left = items.reduce((s,d)=>s+d.remaining, 0);
+  const paid = items.reduce((s,d)=>s+d.paid, 0);
+  const msg = `تمسح "${creditor}" بالكامل؟ ${items.length} بند (شامل الأرشيف) — الباقي ${fmt(left)} ج` + (paid > 0.01 ? `، وسجل سداد ${fmt(paid)} ج هيتمسح.` : '.') + ' المسح نهائي.';
+  if (!(await openGenConfirm(msg, 'مسح جهة كاملة'))) return;
+  _debtDeletingCreditor = true;
+  let done = 0;
+  try {
+    for (const d of items) {
+      showToast(`⏳ جاري المسح... ${done + 1}/${items.length}`);
+      const res = await apiPost('deleteDebt', { id: d.id });
+      if (res && res.success === false) throw new Error(res.error || 'البند متمسحش');
+      _debtsCache = _debtsCache.filter(x => x.id !== d.id);
+      done++;
+    }
+    showToast('✔ اتمسحت الجهة', 'success');
+  } catch(err){ showToast(`اتمسح ${done} من ${items.length} — خطأ: ` + (err.message||err), 'error'); }
+  finally {
+    _debtDeletingCreditor = false;
+    if (_currentPage === 'debts') renderDebtsPage(_debtsCache); else goTo(_currentPage);
+  }
 }
 function addDebtItemForAccount(){
   closeCardModal();
