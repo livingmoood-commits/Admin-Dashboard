@@ -4344,7 +4344,8 @@ function buildDashboardPrintHTML(snap, sections){
   const totalReceivable = totalAgreed - totalReceived;
 
   const debtMap = {};
-  debts.forEach(dbt => {
+  const openDebts = debts.filter(d => !d.settled);
+  openDebts.forEach(dbt => {
     const key = String(dbt.creditor || 'بدون جهة').trim() || 'بدون جهة';
     if (!debtMap[key]) debtMap[key] = { creditor: key, count: 0, total: 0, paid: 0, remaining: 0 };
     debtMap[key].count++; debtMap[key].total += dbt.total; debtMap[key].paid += dbt.paid; debtMap[key].remaining += dbt.remaining;
@@ -4413,7 +4414,7 @@ function buildDashboardPrintHTML(snap, sections){
     <h2 class="sec sec-red">اللي علينا — ديون (موردين/جهات)</h2>
     <table><thead class="red-head"><tr><th>الجهة</th><th>عدد البنود</th><th>الإجمالي</th><th>المسدد</th><th>الباقي</th></tr></thead>
     <tbody>${debtGroups.map(g=>`<tr><td>${qEsc(g.creditor)}</td><td class="num">${g.count}</td><td class="num">${fmt(g.total)}</td><td class="num">${fmt(g.paid)}</td><td class="num cell-red">${fmt(g.remaining)}</td></tr>`).join('')}</tbody>
-    <tfoot class="red-foot"><tr><td>الإجمالي (${debtGroups.length})</td><td class="num">${debts.length}</td><td class="num">${fmt(totalDebtAll)}</td><td class="num">${fmt(totalDebtPaidAll)}</td><td class="num">${fmt(totalPayable)}</td></tr></tfoot>
+    <tfoot class="red-foot"><tr><td>الإجمالي (${debtGroups.length})</td><td class="num">${openDebts.length}</td><td class="num">${fmt(totalDebtAll)}</td><td class="num">${fmt(totalDebtPaidAll)}</td><td class="num">${fmt(totalPayable)}</td></tr></tfoot>
     </table>` : ''}
 
     ${show('costs') ? `
@@ -10662,14 +10663,15 @@ async function renderDebts(token) {
 }
 function renderDebtsPage(debts){
   _debtsCache = debts;
-  const totalDebt = debts.reduce((s,d)=>s+d.total, 0);
-  const totalPaid = debts.reduce((s,d)=>s+d.paid, 0);
+  const open = debts.filter(d=>!d.settled); // المسدد بالكامل = أرشيف، مبيدخلش في الأرقام
+  const totalDebt = open.reduce((s,d)=>s+d.total, 0);
+  const totalPaid = open.reduce((s,d)=>s+d.paid, 0);
   const totalRemaining = totalDebt - totalPaid;
   const settledCount = debts.filter(d=>d.settled).length;
   document.getElementById('content').innerHTML = `
     <div class="cards">
-      <div class="card clickable" onclick="openDebtsCard('all')"><div class="label">عدد الديون</div><div class="value">${debts.length}</div></div>
-      <div class="card clickable" onclick="openDebtsCard('settled')"><div class="label">مسدد بالكامل</div><div class="value green">${settledCount}</div></div>
+      <div class="card clickable" onclick="openDebtsCard('all')"><div class="label">ديون مفتوحة</div><div class="value">${open.length}</div></div>
+      <div class="card clickable" onclick="openDebtsCard('settled')"><div class="label">📦 الأرشيف (مسدد)</div><div class="value green">${settledCount}</div></div>
       <div class="card clickable" onclick="openDebtsCard('total')"><div class="label">إجمالي الديون</div><div class="value gold">${fmt(totalDebt)} ج</div></div>
       <div class="card clickable" onclick="openDebtsCard('paid')"><div class="label">إجمالي المسدد</div><div class="value green">${fmt(totalPaid)} ج</div></div>
       <div class="card clickable" onclick="openDebtsCard('remaining')"><div class="label">الباقي علينا</div><div class="value" style="color:${totalRemaining>0.01?'var(--red)':'var(--green)'};">${fmt(totalRemaining)} ج</div></div>
@@ -10700,12 +10702,11 @@ function renderDebtsPage(debts){
         <div id="debtsGroupedBox"></div>
       </div>
       <div class="panel">
-        <h3 id="debtsListTitle">الديون المسجلة (${debts.length})</h3>
+        <h3 id="debtsListTitle">الديون الحالية (${open.length})</h3>
         <div class="item-filter" id="debtsListFilter">
-          <button type="button" data-f="all" class="${_debtsListFilter==='all'?'active':''}">الكل</button>
-          <button type="button" data-f="settled" class="${_debtsListFilter==='settled'?'active':''}">مسدد بالكامل</button>
-          <button type="button" data-f="unpaid" class="${_debtsListFilter==='unpaid'?'active':''}">غير مسدد بالكامل</button>
+          <button type="button" data-f="all" class="${_debtsListFilter==='all'?'active':''}">الحالية</button>
           <button type="button" data-f="partial" class="${_debtsListFilter==='partial'?'active':''}">مسدد جزء</button>
+          <button type="button" data-f="settled" class="${_debtsListFilter==='settled'?'active':''}">📦 الأرشيف</button>
         </div>
         <div id="debtsListBox"></div>
       </div>
@@ -10760,16 +10761,15 @@ function renderDebtsPage(debts){
 let _debtsListFilter = 'all';
 function _filterDebtsByTab_(debts){
   if (_debtsListFilter === 'settled') return debts.filter(d => d.settled);
-  if (_debtsListFilter === 'unpaid') return debts.filter(d => !d.settled && d.remaining > 0.01);
   if (_debtsListFilter === 'partial') return debts.filter(d => !d.settled && d.paid > 0.01);
-  return debts;
+  return debts.filter(d => !d.settled);
 }
 // دوس على أي كارت في صفحة الديون (عدد/مسدد/إجمالي/مسدد/باقي) → Pop فيه قائمة الديون المطابقة،
 // ودوس على أي دين في القايمة يفتحلك تعديله على طول (نفس زرار "تعديل" في الجدول)
 function openDebtsCard(kind){
   const debts = _debtsCache || [];
-  let list = debts.slice();
-  let title = 'كل الديون';
+  let list = kind === 'settled' ? debts.slice() : debts.filter(d=>!d.settled);
+  let title = 'الديون المفتوحة';
   let sumField = 'total';
   if (kind === 'settled'){ list = list.filter(d=>d.settled); title = 'الديون المسددة بالكامل'; }
   else if (kind === 'remaining'){ list = list.filter(d=>d.remaining>0.01); list.sort((a,b)=>b.remaining-a.remaining); title = 'الباقي علينا — حسب الجهة'; sumField = 'remaining'; }
@@ -10860,6 +10860,7 @@ let _debtsGroupsCache = [];
 // من غير ما تكرر الكود — بترجع الـ HTML بس، والصفحة اللي بتناديها هي اللي تحطه فين ما تحب.
 function debtsGroupedHTML(debts){
   const map = {};
+  debts = debts.filter(d => !d.settled);
   debts.forEach(d => {
     const key = String(d.creditor || 'بدون جهة').trim() || 'بدون جهة';
     if (!map[key]) map[key] = { creditor: key, count: 0, total: 0, paid: 0, remaining: 0 };
@@ -10913,19 +10914,23 @@ function openDebtAccountById(id){
 function openDebtAccount(creditor, focusPay){
   _debtAccName = creditor;
   const items = _debtOldestFirst_((_debtsCache||[]).filter(d => _debtKey_(d) === creditor));
-  const total = items.reduce((s,d)=>s+d.total, 0);
-  const paid = items.reduce((s,d)=>s+d.paid, 0);
+  const open = items.filter(d => !d.settled);
+  const archived = items.filter(d => d.settled);
+  const total = open.reduce((s,d)=>s+d.total, 0);
+  const paid = open.reduce((s,d)=>s+d.paid, 0);
   const remaining = total - paid;
   const status = d => d.settled ? '<span class="pill dep">✔ اتسدد</span>'
     : d.paid > 0.01 ? `<span class="pill exp">اتسدد ${fmt(d.paid)} — باقي ${fmt(d.remaining)}</span>`
     : '<span class="pill exp">لسه</span>';
-  const rows = items.map(d => `<tr class="clickable-row" style="cursor:pointer;" title="دوس للتعديل" onclick="closeCardModal(); editDebtStart('${d.id}')">
+  const toRow = d => `<tr class="clickable-row" style="cursor:pointer;" title="دوس للتعديل" onclick="closeCardModal(); editDebtStart('${d.id}')">
       <td style="white-space:nowrap;">${qEsc(d.date||'—')}</td>
       <td>${qEsc(d.desc || 'بدون وصف')}${d.notes ? `<div style="font-size:11.5px;color:var(--muted);">${qEsc(d.notes)}</div>` : ''}</td>
       <td>${qEsc(d.project || 'عام')}</td>
       <td>${fmt(d.total)} ج</td>
       <td>${status(d)}</td>
-    </tr>`).join('');
+      <td><button type="button" class="btn btn-sm btn-danger" title="مسح البند" onclick="event.stopPropagation(); deleteDebtItem('${d.id}')">🗑</button></td>
+    </tr>`;
+  const table = list => `<div class="tbl-wrap"><table><thead><tr><th>التاريخ</th><th>البند</th><th>المشروع</th><th>المبلغ</th><th>الحالة</th><th></th></tr></thead><tbody>${list.map(toRow).join('')}</tbody></table></div>`;
   // الدفعة الواحدة بتتوزع على كذا بند — بنجمّعها تاني (نفس التاريخ والملاحظة) في سطر واحد
   const map = {};
   items.forEach(d => (d.payments||[]).forEach(p => {
@@ -10934,7 +10939,7 @@ function openDebtAccount(creditor, focusPay){
     map[k].amount += p.amount;
   }));
   const pays = Object.values(map).sort((a,b) => a.date.localeCompare(b.date));
-  const unlogged = paid - pays.reduce((s,p)=>s+p.amount, 0);
+  const unlogged = items.reduce((s,d)=>s+d.paid, 0) - pays.reduce((s,p)=>s+p.amount, 0);
   if (unlogged > 0.5) pays.unshift({ date: '', note: 'مسدد قديم من غير تاريخ', amount: unlogged });
   const payRows = pays.map(p => `<tr><td style="white-space:nowrap;">${qEsc(p.date||'—')}</td><td>${fmt(p.amount)} ج</td><td>${qEsc(p.note||'—')}</td></tr>`).join('');
   openCardModal(`
@@ -10954,14 +10959,31 @@ function openDebtAccount(creditor, focusPay){
       <div class="field"><label>ملاحظة (اختياري)</label><input type="text" id="pc-note" dir="auto" autocomplete="off" onkeydown="if(event.key==='Enter')submitCreditorPayment()"></div>
       <button class="btn btn-primary" id="pc-btn" onclick="submitCreditorPayment()">سدد</button>
     </div>` : ''}
-    <h4 style="margin:0 0 6px;">التفاصيل (${items.length})</h4>
-    <div class="tbl-wrap"><table><thead><tr><th>التاريخ</th><th>البند</th><th>المشروع</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <h4 style="margin:0 0 6px;">التفاصيل (${open.length})</h4>
+    ${open.length ? table(open) : '<div class="empty">مفيش بنود مفتوحة</div>'}
     ${_currentPage === 'debts' ? `<button class="btn btn-sm btn-outline" style="margin-top:8px;" onclick="addDebtItemForAccount()">+ بند جديد للحساب ده</button>` : ''}
-    <h4 style="margin:16px 0 6px;">الدفعات</h4>
+    ${archived.length ? `<details style="margin-top:16px;"><summary style="cursor:pointer;font-weight:700;">📦 الأرشيف — اتسدد (${archived.length})</summary>${table(archived)}</details>` : ''}
+    <details style="margin-top:12px;"><summary style="cursor:pointer;font-weight:700;">الدفعات (${pays.length})</summary>
     ${payRows ? `<div class="tbl-wrap"><table><thead><tr><th>التاريخ</th><th>المبلغ</th><th>ملاحظة</th></tr></thead><tbody>${payRows}</tbody></table></div>` : '<div class="empty">مفيش دفعات لسه</div>'}
+    </details>
   `);
   document.getElementById('cardDetailBody').classList.add('cd-wide');
   if (focusPay) setTimeout(()=>{ const el = document.getElementById('pc-amount'); if (el) el.focus(); }, 50);
+}
+async function deleteDebtItem(id){
+  const creditor = _debtAccName;
+  const d = (_debtsCache||[]).find(x => x.id === id); if (!d) return;
+  closeCardModal();
+  const msg = `تمسح "${d.desc || 'بدون وصف'}" (${fmt(d.total)} ج)؟` + (d.paid > 0.01 ? ` اتسدد منه ${fmt(d.paid)} ج وسجل سدادها هيتمسح معاه.` : '');
+  if (await openGenConfirm(msg, 'مسح بند')) {
+    try {
+      await apiPost('deleteDebt', { id });
+      _debtsCache = (_debtsCache||[]).filter(x => x.id !== id);
+      if (_currentPage === 'debts') renderDebtsPage(_debtsCache); else goTo(_currentPage);
+      showToast('✔ اتمسح البند', 'success');
+    } catch(err){ showToast('خطأ: '+(err.message||err), 'error'); }
+  }
+  openDebtAccount(creditor);
 }
 function addDebtItemForAccount(){
   closeCardModal();
@@ -11002,9 +11024,7 @@ function renderDebtsList(allDebts){
   // مفلتر (مثلاً 4 بس)، فكان بيدي انطباع غلط إن الفلترة مش شغالة صح. دلوقتي العنوان
   // بيوري عدد التبويب الحالي فعليًا (ومعاه إجمالي الكل لو الفلتر مش "الكل").
   if (titleEl) {
-    titleEl.textContent = (_debtsListFilter === 'all')
-      ? `الديون المسجلة (${(allDebts||[]).length})`
-      : `الديون المسجلة (${debts.length} من ${(allDebts||[]).length})`;
+    titleEl.textContent = (_debtsListFilter === 'settled' ? 'أرشيف الديون المسددة' : 'الديون الحالية') + ` (${debts.length})`;
   }
   if (!debts.length){ box.innerHTML = '<div class="empty">مفيش ديون في القسم ده</div>'; return; }
   const totalAll = debts.reduce((s,d)=>s+d.total, 0);
