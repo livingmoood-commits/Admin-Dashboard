@@ -5560,6 +5560,33 @@ function _wrScrollTopBtnHtml_(){
         box-shadow:0 6px 18px rgba(30,26,21,.35);display:flex;align-items:center;justify-content:center;">↑</button>`;
 }
 
+// ⚠️ إضافة: العمالة المؤقتة في التقرير الأسبوعي (المودال + الـ PDF) — بتظهر دايمًا حتى لو اخترت موظفين معيّنين
+function _wrTempsHtml_(data, includeTotals){
+  const temps = data.temps || [];
+  if (!temps.length) return '';
+  const days = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+  const dayName = s => { const p = String(s).split('-'); return `${days[new Date(+p[0], +p[1]-1, +p[2]).getDay()]} ${+p[2]}/${+p[1]}`; };
+  const td = 'padding:5px 8px;border-bottom:1px solid #E7E0D4;text-align:right;';
+  const total = temps.reduce((s,t)=>s+t.total, 0);
+  const staffNet = (data.employees || []).reduce((s,e)=>s + qNum(((e.weekSummary||[]).find(x=>x.label==='صافي الأسبوع')||{}).value), 0);
+  return `
+    <div style="margin:14px 0;font-size:12px;">
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px;">👷 عمالة مؤقتة</div>
+      ${temps.map(t => `
+        <table style="width:100%;border-collapse:collapse;margin-bottom:12px;page-break-inside:avoid;">
+          <thead>
+            <tr><th colspan="5" style="padding:7px 8px;background:#1E1A15;color:#D4B483;text-align:right;">${qEsc(t.name)}</th></tr>
+            <tr>${['اليوم','المشروع','اليومية','الأجر','السهرة'].map(x=>`<th style="${td}">${x}</th>`).join('')}</tr>
+          </thead>
+          <tbody>
+            ${t.rows.map(r => `<tr><td style="${td}">${dayName(r.date)}</td><td style="${td}">${qEsc(r.project)}${r.hours && r.hours !== 9 ? ` (${r.hours} س)` : ''}</td><td style="${td}">${fmt(r.dailyRate)} ج</td><td style="${td}">${r.wage ? fmt(r.wage)+' ج' : '—'}</td><td style="${td}">${r.eve ? fmt(r.eve)+' ج' : '—'}</td></tr>`).join('')}
+            <tr><td colspan="3" style="${td}font-weight:700;">الصافي: ${fmt(t.total)} ج</td><td style="${td}font-weight:700;">${fmt(t.dayWages)} ج</td><td style="${td}font-weight:700;">${fmt(t.eveAmount)} ج</td></tr>
+          </tbody>
+        </table>`).join('')}
+      <div style="font-weight:700;font-size:13px;">إجمالي المؤقتين: ${fmt(total)} ج</div>
+      ${includeTotals ? `<div style="font-weight:700;font-size:14px;margin-top:6px;">إجمالي القبض (الموظفين ${fmt(staffNet)} + المؤقتين ${fmt(total)}) = ${fmt(staffNet + total)} ج</div>` : ''}
+    </div>`;
+}
 function renderWeeklyReportModal_(data, selectedNames, includeTotals){
   const allEmployees = data.employees || [];
   const employees = selectedNames ? allEmployees.filter(e => selectedNames.has(e.name)) : allEmployees;
@@ -5647,6 +5674,7 @@ function renderWeeklyReportModal_(data, selectedNames, includeTotals){
     <div id="wrEmpList">${empHtml}</div>
     ${window._wrIncludeTotals ? _wrGrandTotalsTableHtml_(allEmployees, false) : ''}
     ${window._wrIncludeTotals ? _wrPerEmployeeTableHtml_(allEmployees, false) : ''}
+    ${_wrTempsHtml_(data, window._wrIncludeTotals)}
     ${_wrScrollTopBtnHtml_()}
   `);
 }
@@ -5761,6 +5789,7 @@ function payrollBuildWeeklyReportPdfHtml_(data){
     ${sections}
     ${grandTotalsHtml}
     ${perEmployeeHtml}
+    ${_wrTempsHtml_(_wrLastReport || data, window._wrIncludeTotals)}
     <div class="footer">Living Mood</div>
   </div></body></html>`;
 }
