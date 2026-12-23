@@ -13611,7 +13611,10 @@ function qFormatDesc(text){
   if (!text || !String(text).trim()) return '—';
   const parts = String(text)
     .split(/\r?\n/)
-    .flatMap(line => line.split(/[,،]/))
+    .flatMap(line => line
+      .replace(/(\d),(?=\d{3}(?!\d))/g, '$1\u0000') // فاصلة الآلاف (114,350) مش بتقسم
+      .split(/[,،]/)
+      .map(p => p.replace(/\u0000/g, ',')))
     .map(s => s.trim())
     .filter(Boolean);
   if (parts.length <= 1) return qEsc(String(text).trim());
