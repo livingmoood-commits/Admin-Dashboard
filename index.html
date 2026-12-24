@@ -5071,6 +5071,7 @@ function payrollRenderWeeklyTable_(box, data){
   if (wrBtn) wrBtn.addEventListener('click', () => payrollOpenWeeklyReportModal(data));
   const mrBtn = document.getElementById('payMonthlyReportBtn');
   if (mrBtn) mrBtn.addEventListener('click', () => payrollOpenMonthlyReportModal());
+  payrollAppendTempRows_(box, data);
   // ⚠️ إضافة 2026-08-20: زراير تفاصيل "إضافات (ج)" لكل أسبوع
   box.querySelectorAll('.pay-add-detail-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -5078,6 +5079,90 @@ function payrollRenderWeeklyTable_(box, data){
       payShowAdditionsPopover(btn.dataset.emp, parseInt(btn.dataset.week, 10), btn);
     });
   });
+}
+
+// صفوف العمالة المؤقتة تحت جدول المرتبات الاسبوعي — نفس أعمدة الأيام والأسابيع.
+// إجمالي الموظفين فوق زي ما هو، والمؤقتين ليهم صف إجمالي لوحدهم.
+async function payrollAppendTempRows_(box, data){
+  const table = box.querySelector('.tbl-wrap-scroll table');
+  const blocks = data.weekHeaderBlocks || [];
+  if (!table || !blocks.length) return;
+  const lastDates = blocks[blocks.length - 1].dayDates || [];
+  const from = (blocks[0].dayDates || [])[0], to = lastDates[lastDates.length - 1];
+  if (!from || !to) return;
+  let temps = [];
+  try {
+    const res = await apiGet('payrollTempWorkers', { from, to });
+    temps = (res && res.temps) || [];
+  } catch (e) { showToast('تعذر تحميل العمالة المؤقتة', 'error'); return; }
+  if (!table.isConnected) return; // الجدول اتعاد رسمه وإحنا مستنيين الرد
+  const staff = new Set(((PAYSTATE.data && PAYSTATE.data.rows) || data.rows).map(r => String(r.name || '').trim()));
+  temps = temps.filter(t => !staff.has(t.name));
+  if (!temps.length) return;
+
+  const sumOf = (rows, key) => rows.reduce((s, r) => s + (Number(r[key]) || 0), 0);
+  const money = v => v ? fmt(v) : '—';
+  const sumCell = (header, rows, bold) => {
+    const v = /صافي/.test(header) ? sumOf(rows, 'wage') + sumOf(rows, 'eve') : /إضافات/.test(header) ? sumOf(rows, 'eve') : null;
+    return `<td class="sm-cell" style="${bold || /صافي/.test(header) ? 'font-weight:700;' : ''}">${v === null ? '' : money(v)}</td>`;
+  };
+  const sepTd = '<td style="background:var(--gold);padding:0;width:8px;"></td>';
+  const dayCell = list => `<td style="padding:2px;vertical-align:top;">${list.map(r => `
+    <div title="${qEsc(r.project)}" style="width:70px;margin:0 auto 2px;border:1px solid var(--border);border-radius:7px;padding:3px 2px;text-align:center;font-size:10.5px;line-height:1.5;">
+      <div style="font-weight:700;">${r.wage ? fmt(r.wage) : '—'}${r.hours && r.hours !== 9 ? ` (${r.hours} س)` : ''}</div>
+      ${r.eve ? `<div style="color:#8a6408;font-weight:700;">🌙 ${fmt(r.eve)}</div>` : ''}
+      <div style="color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${qEsc(r.project)}</div>
+    </div>`).join('')}</td>`;
+  // cells(rows) = خلايا صف كامل بنفس ترتيب أعمدة الجدول
+  const rowCells = (rows, isTotal) => blocks.map(wb => {
+    const dates = wb.dayDates || [];
+    const inWeek = rows.filter(r => dates.includes(r.date));
+    const days = dates.map(iso => {
+      const list = inWeek.filter(r => r.date === iso);
+      if (!isTotal) return dayCell(list);
+      return `<td style="text-align:center;font-size:11px;font-weight:700;">${list.length ? money(sumOf(list, 'wage') + sumOf(list, 'eve')) : ''}</td>`;
+    }).join('');
+    return days + wb.sumHeaders.map(h => sumCell(h, inWeek, isTotal)).join('');
+  }).join('') + sepTd + data.monthSummaryHeaders.map(h => sumCell(h, rows.filter(r => blocks.some(wb => (wb.dayDates || []).includes(r.date))), isTotal)).join('');
+
+  const nameTd = html => `<td class="pay-emp-name lm-stick" style="position:relative;background:var(--white);font-weight:700;z-index:1;">${html}</td>`;
+  const colCount = blocks.reduce((n, wb) => n + wb.dayHeaders.length + wb.sumHeaders.length, 0) + 1 + data.monthSummaryHeaders.length;
+  const html = `<tr>${nameTd('👷 عمالة مؤقتة')}<td colspan="${colCount}" style="background:#efe6d6;"></td></tr>`
+    + temps.map(t => {
+      const dayCount = new Set(t.rows.map(r => r.date)).size;
+      return `<tr>${nameTd(`${qEsc(t.name)}<div style="font-size:10.5px;color:var(--muted);font-weight:400;">${dayCount} يوم</div>`)}${rowCells(t.rows, false)}</tr>`;
+    }).join('')
+    + `<tr>${nameTd('إجمالي المؤقتين')}${rowCells([].concat(...temps.map(t => t.rows)), true)}</tr>`;
+  const bodies = table.tBodies;
+  bodies[bodies.length - 1].insertAdjacentHTML('beforeend', html);
+
+  // ملخص سريع للمؤقتين تحت الجدول: نزل كام يوم وإمتى وبكام والسهرات
+  const monthDates = new Set([].concat(...blocks.map(wb => wb.dayDates || [])));
+  const list = temps.map(t => {
+    const rows = t.rows.filter(r => monthDates.has(r.date)).sort((x, y) => x.date.localeCompare(y.date));
+    const dates = [...new Set(rows.map(r => r.date))];
+    return {
+      name: t.name,
+      count: dates.length,
+      dates: dates.map(d => Number(d.slice(8, 10)) + '/' + Number(d.slice(5, 7))).join('، '),
+      rates: [...new Set(rows.filter(r => r.wage).map(r => fmt(r.dailyRate)))].join(' / ') || '—',
+      wage: sumOf(rows, 'wage'),
+      eve: sumOf(rows, 'eve'),
+    };
+  });
+  const td = 'padding:6px 10px;border-bottom:1px solid var(--border);text-align:right;';
+  const total = sumOf(list, 'wage') + sumOf(list, 'eve');
+  table.closest('.tbl-wrap-scroll').insertAdjacentHTML('afterend', `
+    <div style="margin-top:12px;overflow-x:auto;">
+      <div style="font-weight:700;font-size:13px;margin-bottom:6px;">👷 ملخص العمالة المؤقتة</div>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr>${['الاسم','عدد الأيام','نزل يوم','اليومية','الأجر','السهرات','الإجمالي'].map(h => `<th style="${td}">${h}</th>`).join('')}</tr></thead>
+        <tbody>
+          ${list.map(x => `<tr><td style="${td}font-weight:700;">${qEsc(x.name)}</td><td style="${td}">${x.count}</td><td style="${td}">${x.dates}</td><td style="${td}">${x.rates}</td><td style="${td}">${money(x.wage)}</td><td style="${td}">${money(x.eve)}</td><td style="${td}font-weight:700;">${money(x.wage + x.eve)}</td></tr>`).join('')}
+          <tr><td style="${td}font-weight:700;" colspan="4">الإجمالي (${list.length})</td><td style="${td}font-weight:700;">${money(sumOf(list, 'wage'))}</td><td style="${td}font-weight:700;">${money(sumOf(list, 'eve'))}</td><td style="${td}font-weight:700;">${money(total)}</td></tr>
+        </tbody>
+      </table>
+    </div>`);
 }
 
 /* ═══════════════════ بوكس صغير: تفصيل الإضافات/السهرات لموظف في أسبوع معيّن ═══════════════════
