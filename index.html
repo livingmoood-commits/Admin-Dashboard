@@ -6439,6 +6439,26 @@ function payrollQaToggleEmp(name){
   payrollQaHighlight_();
 }
 
+// أيام الاختيار متقسمة أسابيع مترقمة تحت بعض (الأسبوع من الجمعة للخميس)، وكل يوم في عموده
+function payrollQaWeeksHtml_(emp){
+  const weeks = new Map();
+  PAY_QA_DAYLIST.forEach(d => {
+    const dt = new Date(d.iso + 'T12:00:00');
+    const col = (dt.getDay() + 2) % 7; // الجمعة = 0 ... الخميس = 6
+    dt.setDate(dt.getDate() - col);
+    const key = dt.toDateString();
+    if (!weeks.has(key)) weeks.set(key, []);
+    weeks.get(key).push({ label: d.label, iso: d.iso, col });
+  });
+  return `<div style="overflow-x:auto;margin-bottom:10px;">` + [...weeks.values()].map((days, i) => `
+    <div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px dashed #e5ded0;">
+      <div style="min-width:70px;font-size:12px;font-weight:700;">الأسبوع ${i + 1}</div>
+      <div style="display:grid;grid-template-columns:repeat(7,minmax(92px,1fr));gap:6px;flex:1;max-width:760px;">
+        ${days.map(d => `<button type="button" class="btn btn-sm qa-day-chip" style="grid-column:${d.col + 1};grid-row:1;white-space:nowrap;justify-content:center;" data-emp="${qEsc(emp)}" data-iso="${d.iso}" onclick="payrollQaToggleDay('${qEsc(emp)}','${d.iso}','${qEsc(d.label)}')">${qEsc(d.label)}</button>`).join('')}
+      </div>
+    </div>`).join('') + `</div>`;
+}
+
 // بيرسم بلوك مستقل لكل موظف مختار (اختيار أيامه + محرر الأكشنات بتاعته)
 function payrollQaRenderEmpPanels_(){
   const box = document.getElementById('qa-emp-panels'); if (!box) return;
@@ -6457,9 +6477,7 @@ function payrollQaRenderEmpPanels_(){
       </div>
       <div class="qa-emp-body">
         <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">اختار يوم واحد أو أكتر لـ ${qEsc(emp)}:</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
-          ${PAY_QA_DAYLIST.map(d => `<button type="button" class="btn btn-sm qa-day-chip" data-emp="${qEsc(emp)}" data-iso="${d.iso}" onclick="payrollQaToggleDay('${qEsc(emp)}','${d.iso}','${qEsc(d.label)}')">${qEsc(d.label)}</button>`).join('')}
-        </div>
+        ${payrollQaWeeksHtml_(emp)}
         <div data-qa-editors="${qEsc(emp)}"></div>
       </div>
     </div>`;
