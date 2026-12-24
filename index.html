@@ -5072,6 +5072,7 @@ function payrollRenderWeeklyTable_(box, data){
     </div>
     ${payrollQuickAddPanelHtml_(data)}`;
   payrollQaHighlight_();
+  payrollMarkDebts_();
   const wrBtn = document.getElementById('payWeeklyReportBtn');
   if (wrBtn) wrBtn.addEventListener('click', () => payrollOpenWeeklyReportModal(data));
   const mrBtn = document.getElementById('payMonthlyReportBtn');
@@ -6881,6 +6882,34 @@ async function payrollQaSave(force){
   finally { if (btn) { btn.disabled = false; btn.textContent = 'حفظ الإضافة'; } }
 }
 
+// معادلة "صافي" في الشيت بتقف عند 0، فالمسحوبات الزيادة مش بتبان. هنا بنحسب نفس المعادلة
+// من غير الحد ده ونكتب "عليه X" تحت الصافي. عرض بس — مفيش حاجة بتتغير في الشيت.
+function payrollMarkDebts_(){
+  const data = PAYSTATE.data, box = document.getElementById('pay-box');
+  if (!box || !data || !data.weekHeaderBlocks || PAYSTATE.kind === 'monthly') return;
+  const rates = data.dailyRates || {};
+  box.querySelectorAll('.tbl-wrap-scroll tbody tr[data-emp]').forEach(tr => {
+    const rate = Number(rates[String(tr.dataset.emp).trim()]) || 0;
+    tr.querySelectorAll('.pay-debt').forEach(el => el.remove());
+    if (!rate) return; // من غير يومية منقدرش نحسب — منخمنش
+    const cell = i => tr.querySelector(`td[data-sum-idx="${i}"]`);
+    const mark = (td, raw) => {
+      if (td && raw < -0.004) td.insertAdjacentHTML('beforeend', `<div class="pay-debt" style="color:var(--red);font-weight:800;font-size:12px;">عليه ${fmt(Math.round(-raw * 100) / 100)}</div>`);
+    };
+    let start = 0, monthRaw = 0;
+    data.weekHeaderBlocks.forEach(wb => {
+      const col = re => wb.sumHeaders.findIndex(h => re.test(h));
+      const val = re => { const td = cell(start + col(re)); return td ? parseFloat(td.textContent.replace(/[^\d.\-]/g, '')) || 0 : 0; };
+      const raw = (6 - val(/أيام الغياب/) - val(/خصم أيام/)) * rate + val(/قيمة الأوفر/) + val(/إضافات/) - val(/خصومات/) - val(/مسحوبات/);
+      mark(cell(start + col(/صافي/)), raw);
+      monthRaw += raw;
+      start += wb.sumHeaders.length;
+    });
+    const mi = data.monthSummaryHeaders.findIndex(h => /صافي/.test(h));
+    if (mi >= 0) mark(cell(start + mi), monthRaw);
+  });
+}
+
 // بيحدّث خلايا الملخص (sm-cell) وصف الإجمالي في مكانهم في الـ DOM من غير ما
 // يعيد رسم الجدول كله — أسرع بكتير من إعادة تحميل الشيت وبيحافظ على مكان
 // السكرول والفوكس زي ما هو بالظبط.
@@ -6905,6 +6934,7 @@ async function payrollCellEdited(row, col, inputEl){
     if (upd) {
       const flatCells = upd.kind === 'monthly' ? (upd.summaryCells || []) : (upd.weeks || []).flatMap(w => w.summaryCells).concat(upd.monthSummaryCells || []);
       payrollPatchSumCells_(trEl, flatCells, true);
+      payrollMarkDebts_();
       if (upd.totals) {
         const flatTotals = upd.kind === 'monthly' ? upd.totals : (upd.totals.weeks || []).flatMap(w => w).concat(upd.totals.monthSummaryCells || []);
         const totalsRow = trEl.closest('tbody').querySelector('tr.tbl-totals-row');
