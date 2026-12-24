@@ -445,6 +445,9 @@
   .empty{ text-align:center; color:var(--muted); padding:24px; font-size:13px; }
   html.lm-native #pay-box .lm-stick{ position:sticky !important; right:0; }
   html.lm-native #pay-box .tbl-totals-row td.lm-stick{ z-index:3; }
+  /* هيدر المرتبات بيتثبت كله كقطعة واحدة (الصفين مع بعض) وفوق أزرار الملاحظات */
+  #pay-box .tbl-wrap-scroll thead{ position:sticky; top:0; z-index:5; }
+  #pay-box .tbl-wrap-scroll thead th{ position:relative; top:auto; }
   .tbl-totals-row td{ background:var(--dark); color:var(--gold, #D4B483); font-weight:700; border-bottom:none; }
   .tbl-totals-row:hover td{ background:var(--dark); }
   .tbl-wrap-scroll .tbl-totals-row td{ position:sticky; bottom:0; z-index:2; }
