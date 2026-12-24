@@ -5102,17 +5102,30 @@ async function payrollAppendTempRows_(box, data){
 
   const sumOf = (rows, key) => rows.reduce((s, r) => s + (Number(r[key]) || 0), 0);
   const money = v => v ? fmt(v) : '—';
-  const sumCell = (header, rows, bold) => {
-    const v = /صافي/.test(header) ? sumOf(rows, 'wage') + sumOf(rows, 'eve') : /إضافات/.test(header) ? sumOf(rows, 'eve') : null;
-    return `<td class="sm-cell" style="${bold || /صافي/.test(header) ? 'font-weight:700;' : ''}">${v === null ? '' : money(v)}</td>`;
+  // نفس شكل أرقام جدول الموظفين (0.00)
+  const num = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // أعمدة الملخص: الصافي والإضافات من سطور المؤقت، والباقي مش بيتحسب للمؤقتين (—)
+  const sumValue = (header, rows) => /صافي/.test(header) ? sumOf(rows, 'wage') + sumOf(rows, 'eve')
+    : /إضافات/.test(header) ? sumOf(rows, 'eve') : null;
+  const sumCell = (header, rows, isTotal) => {
+    const v = sumValue(header, rows);
+    const text = v === null ? '—' : num(v);
+    if (isTotal) return `<td style="${totalStyle}">${text}</td>`;
+    return `<td class="sm-cell ${v === null ? '' : summaryCellClass(header, String(v))}">${text}</td>`;
   };
+  const totalStyle = 'background:var(--dark);color:var(--gold);font-weight:700;';
   const sepTd = '<td style="background:var(--gold);padding:0;width:8px;"></td>';
-  const dayCell = list => `<td style="padding:2px;vertical-align:top;">${list.map(r => `
-    <div title="${qEsc(r.project)}" style="width:70px;margin:0 auto 2px;border:1px solid var(--border);border-radius:7px;padding:3px 2px;text-align:center;font-size:10.5px;line-height:1.5;">
-      <div style="font-weight:700;">${r.wage ? fmt(r.wage) : '—'}${r.hours && r.hours !== 9 ? ` (${r.hours} س)` : ''}</div>
-      ${r.eve ? `<div style="color:#8a6408;font-weight:700;">🌙 ${fmt(r.eve)}</div>` : ''}
-      <div style="color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${qEsc(r.project)}</div>
-    </div>`).join('')}</td>`;
+  // خانة اليوم = نفس مربع خلية الموظف: أخضر لو نزل، وفاضي لو منزلش
+  const boxStyle = 'min-width:70px;min-height:46px;display:flex;flex-direction:column;justify-content:center;text-align:center;font-size:11px;padding:3px 2px;line-height:1.35;cursor:default;';
+  const dayCell = list => {
+    const boxes = (list.length ? list : [null]).map(r => r ? `
+      <div class="d-input pay-cell pay-add" title="${qEsc(r.project)}" style="${boxStyle}">
+        <div>${r.wage ? fmt(r.wage) : '—'}${r.hours && r.hours !== 9 ? ` (${r.hours} س)` : ''}</div>
+        ${r.eve ? `<div>🌙 ${fmt(r.eve)}</div>` : ''}
+        <div style="font-size:9.5px;font-weight:400;max-width:66px;margin:0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${qEsc(r.project)}</div>
+      </div>` : `<div class="d-input pay-cell" style="${boxStyle}"></div>`).join('');
+    return `<td style="padding:2px;"><div style="display:flex;flex-direction:column;gap:2px;">${boxes}</div></td>`;
+  };
   // cells(rows) = خلايا صف كامل بنفس ترتيب أعمدة الجدول
   const rowCells = (rows, isTotal) => blocks.map(wb => {
     const dates = wb.dayDates || [];
@@ -5120,19 +5133,30 @@ async function payrollAppendTempRows_(box, data){
     const days = dates.map(iso => {
       const list = inWeek.filter(r => r.date === iso);
       if (!isTotal) return dayCell(list);
-      return `<td style="text-align:center;font-size:11px;font-weight:700;">${list.length ? money(sumOf(list, 'wage') + sumOf(list, 'eve')) : ''}</td>`;
+      return `<td style="${totalStyle}font-size:11px;">${list.length ? money(sumOf(list, 'wage') + sumOf(list, 'eve')) : ''}</td>`;
     }).join('');
     return days + wb.sumHeaders.map(h => sumCell(h, inWeek, isTotal)).join('');
   }).join('') + sepTd + data.monthSummaryHeaders.map(h => sumCell(h, rows.filter(r => blocks.some(wb => (wb.dayDates || []).includes(r.date))), isTotal)).join('');
 
-  const nameTd = html => `<td class="pay-emp-name lm-stick" style="position:relative;background:var(--white);font-weight:700;z-index:1;">${html}</td>`;
-  const colCount = blocks.reduce((n, wb) => n + wb.dayHeaders.length + wb.sumHeaders.length, 0) + 1 + data.monthSummaryHeaders.length;
-  const html = `<tr>${nameTd('👷 عمالة مؤقتة')}<td colspan="${colCount}" style="background:#efe6d6;"></td></tr>`
+  const nameTd = (html, style) => `<td class="pay-emp-name lm-stick" style="position:relative;background:var(--white);font-weight:700;z-index:1;${style || ''}">${html}</td>`;
+  // هيدر لجدول المؤقتين بنفس هيدر الجدول اللي فوق (أيام + أعمدة الملخص)
+  const sepTh = '<th style="width:8px;background:var(--gold);padding:0;" rowspan="2"></th>';
+  const headHtml = `<tr>
+      <th rowspan="2" class="lm-stick" style="position:sticky;background:var(--dark);z-index:2;">👷 عمالة مؤقتة</th>
+      ${blocks.map(wb => `<th colspan="${wb.dayHeaders.length + wb.sumHeaders.length}" style="background:#3a2f22;">الأسبوع ${qEsc(wb.label)}</th>`).join('')}
+      ${sepTh}
+      <th colspan="${data.monthSummaryHeaders.length}" style="background:#3a2f22;">إجمالي الشهر</th>
+    </tr><tr>
+      ${blocks.map(wb => wb.dayHeaders.map(h => `<th style="min-width:70px;white-space:pre-line;">${qEsc(h)}</th>`).join('')
+        + wb.sumHeaders.map(h => `<th style="background:#efe6d6;color:var(--dark);min-width:100px;font-size:12.5px;">${qEsc(h)}</th>`).join('')).join('')}
+      ${data.monthSummaryHeaders.map(h => `<th style="background:#3a2f22;min-width:112px;">${qEsc(h)}</th>`).join('')}
+    </tr>`;
+  const html = headHtml
     + temps.map(t => {
       const dayCount = new Set(t.rows.map(r => r.date)).size;
       return `<tr>${nameTd(`${qEsc(t.name)}<div style="font-size:10.5px;color:var(--muted);font-weight:400;">${dayCount} يوم</div>`)}${rowCells(t.rows, false)}</tr>`;
     }).join('')
-    + `<tr>${nameTd('إجمالي المؤقتين')}${rowCells([].concat(...temps.map(t => t.rows)), true)}</tr>`;
+    + `<tr>${nameTd('إجمالي المؤقتين', totalStyle)}${rowCells([].concat(...temps.map(t => t.rows)), true)}</tr>`;
   const bodies = table.tBodies;
   bodies[bodies.length - 1].insertAdjacentHTML('beforeend', html);
 
