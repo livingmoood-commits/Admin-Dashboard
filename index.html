@@ -5118,8 +5118,9 @@ async function payShowAdditionsPopover(empName, weekIndex, btnEl){
         ${days.map(d => {
           const isSehra = /سهر[ةه]/.test(d.note || '');
           const projects = (d.projects || []).join('، ');
+          const isFriWork = /شغل الجمع[ةه]/.test(d.note || '');
           return `<div class="pay-add-pop-row">
-            <span class="pay-add-pop-tag ${isSehra ? 'sehra' : ''}">${isSehra ? 'سهرة' : 'إضافة'}</span>
+            <span class="pay-add-pop-tag ${isSehra ? 'sehra' : ''}">${isFriWork ? 'شغل الجمعة' : isSehra ? 'سهرة' : 'إضافة'}</span>
             <span class="pay-add-pop-info">
               <span class="pay-add-pop-date">${qEsc(d.label || d.date)}</span>
               ${projects ? `<span class="pay-add-pop-proj">${qEsc(projects)}</span>` : ''}
@@ -5279,7 +5280,7 @@ async function payrollShowWeeklyReport(weekIndex, employeeNames, includeTotals){
 // شغل الجمعة)، و(2) weekSummary الرسمي (نفس أعمدة الشيت زي "صافي الأسبوع")
 // لكل موظف، وبنجمعهم عمود بعمود بنفس ترتيب ظهورهم.
 function _wrComputeGrandTotals_(employees){
-  const totals = { add: 0, deduct: 0, absent: 0, withdraw: 0, fridayWork: 0, fullAbsenceDays: 0 };
+  const totals = { add: 0, deduct: 0, absent: 0, withdraw: 0, fridayWork: 0, fridayCol: 0, fullAbsenceDays: 0 };
   const weekSumTotals = {}; const weekSumOrder = [];
   // ⚡ إضافة 2026-09-10: قيمة أيام الغياب بالجنيه (عدد الأيام × يومية كل موظف)
   // — عشان صف "أيام الغياب" يقدر يورّي "كام يوم" و"سعرهم توتال" مع بعض.
@@ -5287,7 +5288,7 @@ function _wrComputeGrandTotals_(employees){
   (employees || []).forEach(e => {
     const t = e.totals || {};
     totals.add += qNum(t.add); totals.deduct += qNum(t.deduct); totals.absent += qNum(t.absent);
-    totals.withdraw += qNum(t.withdraw); totals.fridayWork += qNum(t.fridayWork);
+    totals.withdraw += qNum(t.withdraw); totals.fridayWork += qNum(t.fridayWork); totals.fridayCol += qNum(t.fridayCol);
     totals.fullAbsenceDays += qNum(t.fullAbsenceDays);
     (e.weekSummary || []).forEach(s => {
       if (!(s.label in weekSumTotals)) { weekSumTotals[s.label] = 0; weekSumOrder.push(s.label); }
@@ -5325,13 +5326,14 @@ function _wrGrandChainRows_(g){
     running -= deduct;
     rows.push({ label: '− خصومات', val: '−' + fmt(deduct) + ' ج', running, cls: 'wd' });
   }
-  if (add) {
-    running += add;
-    rows.push({ label: '+ إضافات (سهرات)', val: '+' + fmt(add) + ' ج', running, cls: 'add' });
+  const fridayCol = g.totals.fridayCol || 0; // شغل الجمعة المتسجل في خانة الجمعة (جزء من الإضافات في الشيت)
+  if (add - fridayCol) {
+    running += add - fridayCol;
+    rows.push({ label: '+ إضافات (سهرات)', val: '+' + fmt(add - fridayCol) + ' ج', running, cls: 'add' });
   }
-  if (fridayWork) {
-    running += fridayWork;
-    rows.push({ label: '+ شغل الجمعة', val: '+' + fmt(fridayWork) + ' ج', running, cls: 'add' });
+  if (fridayWork + fridayCol) {
+    running += fridayWork + fridayCol;
+    rows.push({ label: '+ شغل الجمعة', val: '+' + fmt(fridayWork + fridayCol) + ' ج', running, cls: 'add' });
   }
   if (withdraw) {
     running -= withdraw;
@@ -5666,7 +5668,8 @@ function renderWeeklyReportModal_(data, selectedNames, includeTotals){
             <span style="font-size:12px;color:var(--muted);min-width:70px;">${qEsc(d.label || d.date)}</span>
             ${d.isFullAbsence ? '<span style="display:inline-block;background:#f1e8f722;color:#5e2f80;border:1px solid #5e2f8055;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;">غياب يوم كامل</span>' : ''}
             ${d.isFridayWork ? `<span style="display:inline-block;background:#2C5F3A22;color:#2C5F3A;border:1px solid #2C5F3A55;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;">${d.workAmount ? `يوم شغل: ${fmt(d.workAmount)} ج` : 'حضر (يوم شغل)'}</span>` : ''}
-            ${dayCodeChip_(hasSehra ? 'سهرة' : 'إضافة', d.add, '#2C5F3A')}
+            ${dayCodeChip_('شغل الجمعة', d.fridayAmount, '#1f5f8b')}
+            ${dayCodeChip_(hasSehra ? 'سهرة' : 'إضافة', d.add - (d.fridayAmount || 0), '#2C5F3A')}
             ${dayCodeChip_('خصم', d.deduct, '#c0392b')}
             ${d.deductDays > 0 ? `<span style="display:inline-block;background:#c0392b22;color:#c0392b;border:1px solid #c0392b55;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:700;margin-inline-end:5px;">خصم يوم: ${Number(d.deductDays).toLocaleString('en-US',{maximumFractionDigits:2})} يوم (${fmt(d.deductDaysMoney)} ج)</span>` : ''}
             ${dayCodeChip_('غياب', d.absent, '#5e2f80')}
@@ -5746,7 +5749,8 @@ function payrollBuildWeeklyReportPdfHtml_(data){
     const codeTxt = [
       d.isFullAbsence ? 'غياب يوم كامل' : '',
       d.isFridayWork ? (d.workAmount ? `يوم شغل ${fmt(d.workAmount)}ج` : 'حضر (يوم شغل)') : '',
-      d.add ? `${hasSehra ? 'سهرة' : 'إضافة'} ${fmt(d.add)}ج` : '',
+      d.fridayAmount ? `شغل الجمعة ${fmt(d.fridayAmount)}ج` : '',
+      d.add - (d.fridayAmount || 0) > 0 ? `${hasSehra ? 'سهرة' : 'إضافة'} ${fmt(d.add - (d.fridayAmount || 0))}ج` : '',
       d.deduct ? `خصم ${fmt(d.deduct)}ج` : '',
       d.absent ? `غياب ${fmt(d.absent)}ج` : '',
       d.withdraw ? `مسحوبات ${fmt(d.withdraw)}ج` : '',
@@ -5876,7 +5880,8 @@ function _mrActionDayLineHtml_(d){
         <span style="font-size:11px;color:var(--muted);min-width:120px;">${qEsc(d.week)} — ${qEsc(d.label || d.date)}</span>
         ${d.isFullAbsence ? '<span style="display:inline-block;background:#f1e8f722;color:#5e2f80;border:1px solid #5e2f8055;border-radius:4px;padding:1px 7px;font-size:10.5px;font-weight:700;">غياب يوم كامل</span>' : ''}
         ${d.isFridayWork ? `<span style="display:inline-block;background:#2C5F3A22;color:#2C5F3A;border:1px solid #2C5F3A55;border-radius:4px;padding:1px 7px;font-size:10.5px;font-weight:700;">${d.workAmount ? `يوم شغل: ${fmt(d.workAmount)} ج` : 'حضر (يوم شغل)'}</span>` : ''}
-        ${chip(hasSehra ? 'سهرة' : 'إضافة', d.add, '#2C5F3A')}
+        ${chip('شغل الجمعة', d.fridayAmount, '#1f5f8b')}
+        ${chip(hasSehra ? 'سهرة' : 'إضافة', d.add - (d.fridayAmount || 0), '#2C5F3A')}
         ${chip('خصم', d.deduct, '#c0392b')}
         ${d.deductDays > 0 ? `<span style="display:inline-block;background:#c0392b22;color:#c0392b;border:1px solid #c0392b55;border-radius:4px;padding:1px 7px;font-size:10.5px;font-weight:700;margin-inline-end:4px;">خصم يوم: ${Number(d.deductDays).toLocaleString('en-US',{maximumFractionDigits:2})} يوم (${fmt(d.deductDaysMoney)} ج)</span>` : ''}
         ${chip('غياب', d.absent, '#5e2f80')}
@@ -5989,7 +5994,8 @@ function payrollBuildMonthlyReportPdfHtml_(data){
     const codeTxt = [
       d.isFullAbsence ? 'غياب يوم كامل' : '',
       d.isFridayWork ? (d.workAmount ? `يوم شغل ${fmt(d.workAmount)}ج` : 'حضر (يوم شغل)') : '',
-      d.add ? `${hasSehra ? 'سهرة' : 'إضافة'} ${fmt(d.add)}ج` : '',
+      d.fridayAmount ? `شغل الجمعة ${fmt(d.fridayAmount)}ج` : '',
+      d.add - (d.fridayAmount || 0) > 0 ? `${hasSehra ? 'سهرة' : 'إضافة'} ${fmt(d.add - (d.fridayAmount || 0))}ج` : '',
       d.deduct ? `خصم ${fmt(d.deduct)}ج` : '',
       d.absent ? `غياب ${fmt(d.absent)}ج` : '',
       d.withdraw ? `مسحوبات ${fmt(d.withdraw)}ج` : '',
@@ -6546,6 +6552,8 @@ function payrollQaRenderEditorsFor_(emp){
 
 function payrollQaActionRowHtml_(emp, iso, ai, a){
   const opts = [['ج','إضافة'],['خ','خصم'],['خي','خصم يوم (خ ي)'],['م','مسحوبات'],['غ','غياب يوم كامل'],['سهرة','سهرة (لمشروع)'],['ساعات_مشروع','ساعات مشروع (توزيع من اليوميه العادية)']];
+  // "شغل الجمعة" بيظهر لأيام الجمعة بس
+  if (new Date(iso + 'T12:00:00').getDay() === 5) opts.splice(1, 0, ['جمعة','شغل الجمعة']);
   const typeSelect = `<select class="d-input" style="width:auto;" onchange="payrollQaSetType('${qEsc(emp)}','${iso}',${ai},this.value)">
       ${opts.map(o => `<option value="${o[0]}" ${a.type===o[0]?'selected':''}>${o[1]}</option>`).join('')}
     </select>`;
@@ -6613,8 +6621,18 @@ function payrollQaSetType(emp, iso, ai, val){
     st.actions[iso][ai] = { type: 'سهرة', project: cur.project || '', hours: cur.hours || '', amount: cur.amount || defaultRate || '' };
   } else if (val === 'ساعات_مشروع') {
     st.actions[iso][ai] = { type: 'ساعات_مشروع', project: cur.project || '', hours: cur.hours || '' };
+  } else if (val === 'جمعة') {
+    // الافتراضي يومية الموظف (بتاعة الشهر المفتوح)، وتقدر تغيّرها
+    const action = st.actions[iso][ai] = { type: 'جمعة', amount: cur.amount || '' };
+    payrollQaRenderEditorsFor_(emp);
+    if (!action.amount) _dailyRatesForOpenMonth_().then(rates => {
+      if (action.amount || !st.actions[iso] || st.actions[iso][ai] !== action) return; // المستخدم كتب رقم أو غيّر الاختيار
+      action.amount = rates[emp] || '';
+      payrollQaRenderEditorsFor_(emp);
+    });
+    return;
   } else {
-    st.actions[iso][ai] = { type: val, amount: cur.amount || '' };
+    st.actions[iso][ai] = { type: val, amount: cur.type === 'جمعة' ? '' : (cur.amount || '') };
   }
   payrollQaRenderEditorsFor_(emp);
 }
