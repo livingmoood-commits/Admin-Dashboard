@@ -8399,12 +8399,26 @@ function dToggleEmployeeTag(id, btnEl){
 async function dLoadTempNames_(){
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const to = new Date(), from = new Date(); from.setDate(from.getDate() - 45); to.setDate(to.getDate() + 7);
-  try { const res = await apiGet('payrollTempWorkers', { from: iso(from), to: iso(to) }); return (res.temps || []).map(t => t.name); }
+  try { const res = await apiGet('payrollTempWorkers', { from: iso(from), to: iso(to) }); return (res.temps || []).filter(t => !t.hidden).map(t => t.name); }
   catch (e) { return []; }
 }
 function dWithTemps_(staff, temps){
   const have = new Set(staff.map(e => e.name));
   return staff.concat(temps.filter(n => !have.has(n)).map(name => ({ name, paymentType: 'مؤقت' })));
+}
+async function dSetTempHidden_(name, hidden){
+  try {
+    const r = await apiPost('setTempHidden', { name, hidden });
+    if (!r || !r.success) throw new Error();
+    return true;
+  } catch (e) { showToast('المسح متحفظش — جرّب تاني', 'error'); return false; }
+}
+async function dHideTemp_(id, name){
+  dCloseAllQuickTags();
+  if (!(await openGenConfirm('تمسح "' + name + '" من القوايم؟ أيامه المتسجلة وتكلفتها هتفضل زي ما هي.', 'تأكيد'))) return;
+  if (!(await dSetTempHidden_(name, true))) return;
+  DEMPLOYEE_NAMES = DEMPLOYEE_NAMES.filter(e => !(e.paymentType === 'مؤقت' && e.name === name));
+  showToast('اتمسح من القوايم');
 }
 function dRenderEmployeeList_(box, id){
   if (!DEMPLOYEE_NAMES.length){
@@ -8417,7 +8431,8 @@ function dRenderEmployeeList_(box, id){
     let items = weekly.map(itemHtml).join('');
     if (weekly.length && monthly.length) items += `<div class="to-cs-divider">شهري</div>`;
     items += monthly.map(itemHtml).join('');
-    if (temps.length) items += `<div class="to-cs-divider">👷 عمالة مؤقتة</div>` + temps.map(itemHtml).join('');
+    const tempHtml = e => itemHtml(e).replace(/<\/div>$/, `<span role="button" title="امسحه من القايمة" style="margin-inline-start:auto;padding:2px 8px;color:var(--red);font-weight:700;" onmousedown="event.preventDefault();event.stopPropagation();dHideTemp_(${id}, '${qEscJs(e.name)}')">✕</span></div>`);
+    if (temps.length) items += `<div class="to-cs-divider">👷 عمالة مؤقتة</div>` + temps.map(tempHtml).join('');
     box.innerHTML = '<div class="d-pop-items">' + items + '</div><div class="d-pop-hint">هيتكتب: الاسم - مسحوبات</div>';
   }
 }
@@ -16960,6 +16975,8 @@ function toQfAddTemp_(){
   const phone = (document.getElementById('toqfTempPhone').value || '').trim();
   TO_QF_TEMPS[name] = { dailyRate: daily, eveningRate: eve, phone };
   if (phone) toQfSaveTempPhone_(name, phone);
+  dSetTempHidden_(name, false); // لو كان ممسوح قبل كده يرجع يظهر
+  DEMPLOYEE_NAMES = []; DEMPLOYEE_NAMES_LOADED = false;
   TO_QF.emps.push(name); TO_QF.perEmp[name] = { dates: [], rows: {}, lastIso: null };
   TO_QF_TEMP_OPEN = false;
   toQfRenderBox_();
@@ -16984,6 +17001,8 @@ function toQfToggleTemp_(i){
 function toQfForgetTemp_(i){
   const name = Object.keys(TO_QF_TEMPS)[i]; if (name === undefined) return;
   delete TO_QF_TEMPS[name];
+  dSetTempHidden_(name, true);
+  DEMPLOYEE_NAMES = []; DEMPLOYEE_NAMES_LOADED = false;
   const idx = TO_QF.emps.indexOf(name);
   if (idx !== -1) { TO_QF.emps.splice(idx, 1); delete TO_QF.perEmp[name]; }
   toQfRenderBox_();
