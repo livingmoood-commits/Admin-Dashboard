@@ -642,7 +642,17 @@
   .d-pop-label{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .d-pop-hint{ flex-shrink:0; font-size:10.5px; color:var(--muted); text-align:center; padding:6px 10px; border-top:1px solid var(--border); background:var(--cream); }
   .d-bulk-add{ display:flex; gap:6px; align-items:center; }
-  #d-date-bar{ direction:ltr; text-align:center; font-weight:700; width:auto; min-width:170px; }
+  #d-date-bar{ direction:ltr; text-align:center; font-weight:700; width:auto; min-width:170px; cursor:pointer; }
+  .d-date-bar{ position:relative; }
+  .d-cal{ display:none; position:absolute; top:calc(100% + 6px); right:0; left:0; margin:0 auto; z-index:60; max-width:320px; background:#fff; border:1px solid var(--border); border-radius:14px; box-shadow:0 12px 30px rgba(30,26,21,.18); padding:10px; }
+  .d-cal.open{ display:block; }
+  .d-cal-head{ display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:13px; }
+  .d-cal-head button{ all:unset; cursor:pointer; padding:4px 14px; font-size:20px; }
+  .d-cal-grid{ display:grid; grid-template-columns:repeat(7,1fr); gap:3px; text-align:center; }
+  .d-cal-grid small{ font-size:9.5px; color:var(--muted); }
+  .d-cal-day{ all:unset; cursor:pointer; box-sizing:border-box; height:34px; border-radius:8px; font-size:13px; font-weight:700; color:var(--dark); text-align:center; }
+  .d-cal-day.empty-day{ background:var(--red); color:#fff; }
+  .d-cal-day.active{ box-shadow:inset 0 0 0 3px var(--dark); }
   .d-days-list{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
   .d-day-chip{ all:unset; cursor:pointer; padding:7px 14px; border-radius:20px; font-size:12.5px; font-weight:700; color:var(--muted); background:var(--cream); border:1px solid var(--border); transition:background .2s, color .2s, border-color .2s, transform .2s var(--bounce); }
   .d-day-chip:hover{ border-color:var(--gold); color:var(--dark); }
@@ -663,7 +673,46 @@
   .d-days-dd-item{ all:unset; box-sizing:border-box; width:100%; cursor:pointer; padding:8px 12px; border-radius:8px; font-size:12.5px; font-weight:600; color:var(--muted); transition:background .15s, color .15s; }
   .d-days-dd-item:hover{ background:var(--cream); color:var(--dark); }
   .d-days-dd-item.active{ background:var(--dark); color:#fff; font-weight:700; }
+  .d-days-dd-item.empty-day{ background:#fdecea; color:var(--red); font-weight:700; }
+  .d-days-dd-item.empty-day.active{ background:var(--red); color:#fff; }
   .d-days-dd-empty{ padding:10px; text-align:center; font-size:12px; color:var(--muted); }
+  /* موبايل: من غير سكرول جوه سكرول، وقايمة الأيام بتفتح جوه الصفحة (مش طايرة ورا الشريط اللي تحت) */
+  @media (max-width:900px){
+    /* كل مصروف كارت لوحده بعرض الشاشة بدل جدول 850px بيتسحب يمين وشمال */
+    #d-tbl-wrap{ max-height:none !important; overflow:visible !important; }
+    #d-tbl-wrap table{ display:block; min-width:0 !important; width:100%; }
+    #d-tbl-wrap thead{ display:none; }
+    #d-tbl-wrap tbody{ display:block; }
+    #d-tbl-wrap tr{ display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px; margin-bottom:10px; border:1px solid var(--border); border-radius:12px; }
+    #d-tbl-wrap td{ display:block; min-width:0; padding:0 !important; border:0 !important; }
+    #d-tbl-wrap td:nth-child(1){ grid-column:1 / -1; text-align:right !important; font-weight:700; }
+    #d-tbl-wrap td:nth-child(2){ grid-column:1 / -1; }
+    #d-tbl-wrap td:nth-child(5){ grid-column:1 / -1; display:flex; justify-content:flex-end; gap:6px; }
+    #d-tbl-wrap .d-input{ width:100%; min-width:0; }
+    #d-tbl-wrap .d-desc-cell{ flex-wrap:wrap; }
+    #d-tbl-wrap .d-desc-cell > .d-input{ flex:1 1 100%; }
+    #d-tbl-wrap .d-quick-wrap{ width:100%; display:flex; gap:6px; }
+    #d-tbl-wrap .d-quick-wrap > button{ flex:1; }
+    /* المصاريف المتسجلة: كارت لكل مصروف */
+    #d-today-box .tbl-wrap{ max-height:none !important; overflow:visible !important; }
+    #d-today-box table{ display:block; min-width:0 !important; width:100%; }
+    #d-today-box thead, #d-today-box tbody{ display:block; }
+    #d-today-box thead th{ display:none; }
+    #d-today-box thead th:first-child{ display:block; width:auto !important; text-align:right !important; border-radius:8px; margin-bottom:8px; }
+    #d-today-box thead th:first-child::after{ content:' تحديد الكل'; }
+    #d-today-box tr.d-log-row{ display:grid; grid-template-columns:28px minmax(0,1fr) minmax(0,1fr); gap:6px; padding:8px; margin-bottom:8px; border:1px solid var(--border); border-radius:12px; }
+    #d-today-box tbody td{ display:block; min-width:0; padding:0 !important; border:0 !important; }
+    #d-today-box td:nth-child(1){ grid-column:1; grid-row:1; align-self:center; }
+    #d-today-box td:nth-child(2){ grid-column:2 / -1; grid-row:1; }
+    #d-today-box td:nth-child(3){ grid-column:2; grid-row:2; }
+    #d-today-box td:nth-child(4){ display:none; }
+    #d-today-box td:nth-child(5){ grid-column:3; grid-row:2; }
+    #d-today-box td:nth-child(6){ grid-column:1 / -1; grid-row:3; display:flex; justify-content:flex-end; gap:10px; }
+    #d-today-box .d-log-input{ border-color:var(--border); background:#fff; }
+    .d-days-dd-panel{ position:static; margin-top:6px; }
+    .d-days-dd-list{ max-height:50vh; }
+  }
+
 
   /* ===== جدول "مصاريف اليوم المسجلة فعليًا في الشيت" — قابل للتعديل المباشر ===== */
   .d-log-input{ width:100%; border:1.5px solid transparent; background:transparent; border-radius:7px; padding:7px 9px; font-size:13px; font-family:inherit; color:var(--dark); text-align:center; transition:border-color .15s, background .15s, box-shadow .15s; }
@@ -7437,7 +7486,10 @@ async function renderDailyExpenses(token) {
         </div>
         <div class="d-date-bar">
           <label for="d-date-bar">تاريخ المصاريف دي:</label>
-          <input type="date" id="d-date-bar" class="d-input" autocomplete="off" value="${DSTATE.date}">
+          <div class="d-cal-wrap" id="d-cal-wrap">
+            <button type="button" id="d-date-bar" class="d-input"></button>
+            <div class="d-cal" id="d-cal"></div>
+          </div>
           <span style="font-size:12px;color:var(--muted);">هيتسجل جنب كل مصروف في الشيت تلقائي</span>
         </div>
         <div class="tbl-wrap tbl-wrap-scroll" id="d-tbl-wrap" style="max-height:65vh;">
@@ -7500,7 +7552,8 @@ async function renderDailyExpenses(token) {
     });
     document.getElementById('d-save-all').addEventListener('click', dSaveAll);
     document.getElementById('d-confirm-saved-top').addEventListener('click', dConfirmAlreadySaved);
-    document.getElementById('d-date-bar').addEventListener('change', e => dLoadDayLog(e.target.value || todayStr()));
+    document.getElementById('d-date-bar').addEventListener('click', () => dToggleCal());
+    document.getElementById('d-cal-wrap').addEventListener('click', e => e.stopPropagation());
     document.getElementById('d-days-dd-btn').addEventListener('click', e => { e.stopPropagation(); dToggleDaysDropdown(); });
     document.getElementById('d-days-search').addEventListener('click', e => e.stopPropagation());
     document.getElementById('d-days-search').addEventListener('input', dRenderDaysList);
@@ -7510,6 +7563,7 @@ async function renderDailyExpenses(token) {
       document.addEventListener('click', e => {
         const wrap = document.getElementById('d-days-dropdown');
         if (wrap && !wrap.contains(e.target)) dCloseDaysDropdown();
+        dToggleCal(false);
       });
       window.addEventListener('resize', () => { dHideProjectSuggestions(); dCloseAllQuickTags(); });
       // سكرول الصفحة نفسها (مش سكرول الجدول الداخلي بس) كان ممكن يسيب القايمة "طايرة"
@@ -7531,7 +7585,67 @@ function dPreloadEmployeesQuietly(token){
     DEMPLOYEE_NAMES_LOADED = true;
   }).catch(() => { /* فشل التحميل الصامت في الخلفية مش مشكلة — هيتجاب تاني عادي أول ما حد يدوس على 🧑 */ });
 }
+/* أيام مفيهاش ولا مصروف: من أول يوم متسجل (بحد أقصى آخر 120 يوم، نفس مدى الباك اند) لحد النهارده */
+function dMissingDays(){
+  if (!DSTATE.days.length) return [];
+  const pad = n => String(n).padStart(2, '0');
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const have = new Set(DSTATE.days.map(d => d.date));
+  const first = DSTATE.days.reduce((min, d) => d.date < min ? d.date : min, DSTATE.days[0].date);
+  const day = new Date(); day.setHours(12, 0, 0, 0);
+  const out = [];
+  for (let i = 0; i < 120 && iso(day) >= first; i++, day.setDate(day.getDate() - 1)) {
+    if (!have.has(iso(day))) out.push({ date: iso(day), dayName: day.toLocaleDateString('ar-EG', { weekday: 'long' }), missing: true });
+  }
+  return out;
+}
+/* نتيجة اختيار اليوم: نتيجة الموبايل نفسها مينفعش تتلوّن، فعملنا واحدة والأيام اللي من غير مصاريف فيها حمرا */
+let D_CAL_MONTH = ''; // 'YYYY-MM' الشهر المعروض
+function dToggleCal(force){
+  const cal = document.getElementById('d-cal'); if (!cal) return;
+  const open = typeof force === 'boolean' ? force : !cal.classList.contains('open');
+  if (open){ D_CAL_MONTH = DSTATE.date.slice(0, 7); dCloseDaysDropdown(); }
+  cal.classList.toggle('open', open);
+  dRenderCal();
+}
+function dCalShift(step){
+  const [y, m] = D_CAL_MONTH.split('-').map(Number);
+  const d = new Date(y, m - 1 + step, 1);
+  D_CAL_MONTH = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  dRenderCal();
+}
+function dCalPick(date){ dToggleCal(false); dLoadDayLog(date); }
+function dRenderCal(){
+  const btn = document.getElementById('d-date-bar');
+  if (btn) btn.textContent = `📅 ${DSTATE.date.split('-').reverse().join('/')}`;
+  const cal = document.getElementById('d-cal'); if (!cal || !cal.classList.contains('open')) return;
+  const [y, m] = D_CAL_MONTH.split('-').map(Number);
+  const missing = new Set(dMissingDays().map(d => d.date));
+  const blanks = (new Date(y, m - 1, 1).getDay() + 1) % 7; // الأسبوع بيبدأ السبت
+  let cells = '<span></span>'.repeat(blanks);
+  for (let n = 1, last = new Date(y, m, 0).getDate(); n <= last; n++){
+    const date = `${D_CAL_MONTH}-${String(n).padStart(2, '0')}`;
+    cells += `<button type="button" class="d-cal-day${missing.has(date) ? ' empty-day' : ''}${date === DSTATE.date ? ' active' : ''}" onclick="dCalPick('${date}')">${n}</button>`;
+  }
+  cal.innerHTML = `
+    <div class="d-cal-head">
+      <button type="button" onclick="dCalShift(-1)">›</button>
+      <b>${new Date(y, m - 1, 1).toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' })}</b>
+      <button type="button" onclick="dCalShift(1)">‹</button>
+    </div>
+    <div class="d-cal-grid">${['سبت','أحد','إثنين','ثلاثاء','أربعاء','خميس','جمعة'].map(w => `<small>${w}</small>`).join('')}${cells}</div>`;
+}
+/* بتحدّث قايمة الأيام المسجلة محليًا بعد حفظ/حذف/نقل من غير ما نعيد تحميل الصفحة */
+function dMarkDay(date, hasRows){
+  const i = DSTATE.days.findIndex(d => d.date === date);
+  if (hasRows && i < 0){
+    DSTATE.days.push({ date, dayName: new Date(date + 'T12:00:00').toLocaleDateString('ar-EG', { weekday: 'long' }) });
+    DSTATE.days.sort((a, b) => b.date.localeCompare(a.date));
+  } else if (!hasRows && i >= 0) DSTATE.days.splice(i, 1);
+  dRenderDaysList();
+}
 function dRenderDaysList(){
+  dRenderCal();
   const list = document.getElementById('d-days-dd-list');
   const label = document.getElementById('d-days-dd-label');
   if (!list || !label) return;
@@ -7543,12 +7657,14 @@ function dRenderDaysList(){
   }
   const searchInput = document.getElementById('d-days-search');
   const term = (searchInput && searchInput.value || '').trim().toLowerCase();
+  // كل الأيام مع بعض: المسجلة + الفاضية (بالأحمر)، الأحدث فوق
+  const all = [...DSTATE.days, ...dMissingDays()].sort((a, b) => b.date.localeCompare(a.date));
   const filtered = term
-    ? DSTATE.days.filter(d => `${d.dayName || ''} ${d.date || ''}`.toLowerCase().includes(term))
-    : DSTATE.days;
+    ? all.filter(d => `${d.dayName || ''} ${d.date || ''}`.toLowerCase().includes(term))
+    : all;
   list.innerHTML = filtered.length
     ? filtered.map(d => `
-      <button type="button" class="d-days-dd-item${d.date === DSTATE.date ? ' active' : ''}" onclick="dSelectDay('${d.date}')">${qEsc(d.dayName)} ${d.date}</button>
+      <button type="button" class="d-days-dd-item${d.missing ? ' empty-day' : ''}${d.date === DSTATE.date ? ' active' : ''}" onclick="dSelectDay('${d.date}')">${qEsc(d.dayName)} ${d.date}${d.missing ? ' — مفيش مصاريف' : ''}</button>
     `).join('')
     : '<div class="d-days-dd-empty">مفيش أيام مطابقة للبحث</div>';
 }
@@ -7562,7 +7678,7 @@ function dToggleDaysDropdown(forceOpen){
   wrap.classList.toggle('open', willOpen);
   if (willOpen){
     const search = document.getElementById('d-days-search');
-    if (search){ search.value = ''; setTimeout(() => search.focus(), 30); }
+    if (search){ search.value = ''; if (!matchMedia('(max-width:900px)').matches) setTimeout(() => search.focus(), 30); }
     dRenderDaysList();
   }
 }
@@ -7578,8 +7694,11 @@ async function dLoadDayLog(dateStr){
   const box = document.getElementById('d-today-box');
   box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
   try {
-    const log = await apiGet('getDailyExpenses', { date: DSTATE.date });
+    const date = DSTATE.date;
+    const log = await apiGet('getDailyExpenses', { date });
+    if (date !== DSTATE.date) return; // المستخدم اختار يوم تاني قبل ما الرد يوصل
     dRenderTodayLog(log.rows || []);
+    dMarkDay(date, (log.rows || []).length > 0);
   } catch(err){ box.innerHTML = `<div class="msg err" style="display:block;">خطأ: ${err.message||err}</div>`; }
 }
 let DPROJECT_NAMES = [];
@@ -7603,7 +7722,7 @@ function dRenderRows(){
           </div>
         </div>
       </td>
-      <td><input type="text" class="d-input ltr-num" autocomplete="off" data-lpignore="true" data-1p-ignore inputmode="numeric" name="${_noAutofill('amount')}" id="d-amt-${r._id}" data-col="1" value="${r.amount || ''}" onchange="dSetField(${r._id},'amount',this.value)" onkeypress="return /[0-9.]/.test(event.key)" onkeydown="dHandleTab(event)" onpaste="dHandlePaste(event, ${r._id}, 1)"></td>
+      <td><input type="text" class="d-input ltr-num" autocomplete="off" data-lpignore="true" data-1p-ignore inputmode="numeric" name="${_noAutofill('amount')}" id="d-amt-${r._id}" data-col="1" value="${r.amount || ''}" placeholder="المبلغ" onchange="dSetField(${r._id},'amount',this.value)" onkeypress="return /[0-9.]/.test(event.key)" onkeydown="dHandleTab(event)" onpaste="dHandlePaste(event, ${r._id}, 1)"></td>
       <td style="position:relative;">
         <input type="text" class="d-input" autocomplete="off" data-lpignore="true" data-1p-ignore
           name="${_noAutofill('project')}" id="d-proj-${r._id}" data-col="2" value="${qEsc(r.project)}" placeholder="مصروفات عامة"
@@ -8255,6 +8374,7 @@ async function dSaveAll(){
     if (rows.some(r => r.debtAllocation)) _debtsCache = null; // ⚠️ الديون اتغيرت — لازم تتجاب تاني المرة الجاية
     const log = await apiGet('getDailyExpenses', { date: DSTATE.date });
     dRenderTodayLog(log.rows || []);
+    dMarkDay(DSTATE.date, (log.rows || []).length > 0);
     DSTATE.rows = [dNewRow(), dNewRow(), dNewRow()];
     dRenderRows();
     dClearDraft();
@@ -8525,7 +8645,7 @@ async function dTodayDeleteSelected(){
       }
     }
   } catch(err){ errMsg = String(err.message || err); }
-  if (!errMsg) dTodayApplyLocalDelete(rows);
+  if (!errMsg) { dTodayApplyLocalDelete(rows); dMarkDay(DSTATE.date, D_TODAY_ROWS.length > 0); }
   else {
     try {
       const log = await apiGet('getDailyExpenses', { date: DSTATE.date });
@@ -8559,7 +8679,7 @@ async function dTodayMoveSelected(){
   if (errMsg) _dTodayMsg('err', /Unknown POST action/i.test(errMsg) ? '✕ لازم تحدّث كود الـ GS وتعمل Deploy الأول' : '✕ ' + errMsg);
   else {
     _dTodayMsg('ok', `✔ اتنقل ${rows.length} مصروف ليوم ${newDate}`);
-    try { if (typeof dRenderDaysList === 'function') dRenderDaysList(); } catch(e){}
+    try { dMarkDay(newDate, true); dMarkDay(DSTATE.date, D_TODAY_ROWS.length > 0); } catch(e){}
   }
 }
 async function dTodayDelete(rowNum){
@@ -8578,6 +8698,7 @@ async function dTodayDelete(rowNum){
     // صف قديم غلط قبل ما القايمة الجديدة تتحمّل.
     await new Promise(res => setTimeout(res, 200));
     dTodayApplyLocalDelete([rowNum]);
+    dMarkDay(DSTATE.date, D_TODAY_ROWS.length > 0);
     _dTodayMsg('ok', '✔ اتحذف المصروف');
   } catch(err){
     if (tr) tr.classList.remove('saving');
