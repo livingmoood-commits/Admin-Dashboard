@@ -647,7 +647,7 @@
   }
   .d-pop-icon{ width:25px; height:25px; border-radius:8px; background:rgba(184,151,90,.14); color:var(--gold-dim); display:flex; align-items:center; justify-content:center; font-size:12.5px; font-weight:700; flex-shrink:0; transition:background .13s, color .13s; }
   .d-quick-item:hover .d-pop-icon, .d-quick-item.active .d-pop-icon, .d-suggest-item:hover .d-pop-icon, .d-suggest-item.active .d-pop-icon{ background:var(--gold); color:#fff; }
-  .d-pop-label{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .d-pop-label{ flex:1; min-width:0; white-space:normal; overflow-wrap:anywhere; line-height:1.5; }
   .d-pop-hint{ flex-shrink:0; font-size:10.5px; color:var(--muted); text-align:center; padding:6px 10px; border-top:1px solid var(--border); background:var(--cream); }
   .d-bulk-add{ display:flex; gap:6px; align-items:center; }
   #d-date-bar{ direction:ltr; text-align:center; font-weight:700; width:auto; min-width:170px; cursor:pointer; }
@@ -5406,6 +5406,17 @@ async function payrollOpenWeeklyReportModal(data){
       <button class="btn btn-primary btn-sm" id="wrShowBtn">عرض التقرير</button>
     </div>
   `);
+  // اللي واخد الأسبوع كله أجازة ميتعلّمش لوحده (تقدر تعلّم عليه بإيدك)
+  const weekSel = document.getElementById('wrWeekSelect');
+  const applyDefaults = () => {
+    const wi = parseInt(weekSel.value, 10);
+    document.querySelectorAll('.wr-emp-check').forEach(cb => {
+      cb.checked = !wrOnLeaveAllWeek_(cb.value, wi);
+      cb.closest('.wr-emp-row').classList.toggle('checked', cb.checked);
+    });
+  };
+  weekSel.addEventListener('change', applyDefaults);
+  applyDefaults();
   document.getElementById('wrShowBtn').addEventListener('click', () => {
     const wi = parseInt(document.getElementById('wrWeekSelect').value, 10);
     const selected = Array.from(document.querySelectorAll('.wr-emp-check:checked')).map(cb => cb.value);
@@ -5413,6 +5424,20 @@ async function payrollOpenWeeklyReportModal(data){
     const includeTotals = document.getElementById('wrIncludeTotalsCb2').checked;
     payrollShowWeeklyReport(wi, selected, includeTotals);
   });
+}
+
+// أجازة الأسبوع كله = 6 أيام غياب ومفيش أي فلوس (إضافات/مسحوبات/خصومات/أوفر)
+function wrOnLeaveAllWeek_(name, wi){
+  const blocks = (PAYSTATE.data && PAYSTATE.data.weekHeaderBlocks) || [];
+  const tr = [...document.querySelectorAll('#pay-box .tbl-wrap-scroll tbody tr[data-emp]')].find(r => r.dataset.emp === name);
+  if (!tr || !blocks[wi]) return false;
+  const start = blocks.slice(0, wi).reduce((t, b) => t + b.sumHeaders.length, 0);
+  const text = re => {
+    const i = blocks[wi].sumHeaders.findIndex(h => re.test(h));
+    const td = i < 0 ? null : tr.querySelector(`td[data-sum-idx="${start + i}"]`);
+    return td ? parseFloat(td.textContent.replace(/[^\d.\-]/g, '')) || 0 : 0;
+  };
+  return text(/أيام الغياب/) >= 6 && !text(/إضافات/) && !text(/مسحوبات/) && !text(/خصومات/) && !text(/قيمة الأوفر/);
 }
 
 // ⚠️ إضافة 2026-08-15: زراير "تحديد الكل"/"إلغاء الكل" فوق قائمة التشيك بوكس
@@ -15674,6 +15699,7 @@ window.addEventListener('online', () => { if (TO_QF.emps.length) showToast('ال
 function toProjectOptionsHtml_(selected, includeEmpty){
   let html = includeEmpty ? `<option value="">— اختياري —</option>` : (selected ? '' : `<option value="" disabled selected>اختار مشروع...</option>`);
   const projects = TO_STATE.projects.slice();
+  if (!projects.includes('توزيع على المشاريع')) projects.push('توزيع على المشاريع');
   if (selected && !projects.includes(selected)) projects.unshift(selected); // القيمة القديمة (لو اتشالت من القايمة النشطة) تفضل ظاهرة بدل ما تختفي فجأة
   html += projects.map(p => `<option value="${qEsc(p)}" ${p===selected?'selected':''}>${qEsc(p)}</option>`).join('');
   return html;
@@ -15695,6 +15721,7 @@ function toProjDropdownHtml_(id, selected, updateStmt, includeEmpty){
       <div class="to-cs-list" id="${id}-list">
         ${includeEmpty ? opt('', '— اختياري —') : ''}
         ${TO_STATE.projects.map(p => opt(p, qEsc(p))).join('')}
+        ${opt('توزيع على المشاريع', '🔀 توزيع على المشاريع')}
         ${opt('إجازة', '🚫 إجازة', 'to-cs-option-absence')}
       </div>
     </div>
