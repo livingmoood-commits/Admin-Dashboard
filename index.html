@@ -5138,13 +5138,16 @@ async function payrollAppendTempRows_(box, data){
   const staff = new Set(((PAYSTATE.data && PAYSTATE.data.rows) || data.rows).map(r => String(r.name || '').trim()));
   temps = temps.filter(t => !staff.has(t.name));
   if (!temps.length) return;
+  // المسحوبات بتتحط كسطور جنب أيام الشغل عشان تتجمع مع نفس الأسبوع
+  temps = temps.map(t => Object.assign({}, t, { rows: t.rows.concat((t.paid || []).map(p => ({ date: p.date, project: '', wage: 0, eve: 0, draw: p.amount }))) }));
 
   const sumOf = (rows, key) => rows.reduce((s, r) => s + (Number(r[key]) || 0), 0);
   const money = v => v ? fmt(v) : '—';
   // نفس شكل أرقام جدول الموظفين (0.00)
   const num = v => (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // أعمدة الملخص: الصافي والإضافات من سطور المؤقت، والباقي مش بيتحسب للمؤقتين (—)
-  const sumValue = (header, rows) => /صافي/.test(header) ? sumOf(rows, 'wage') + sumOf(rows, 'eve')
+  const sumValue = (header, rows) => /صافي/.test(header) ? sumOf(rows, 'wage') + sumOf(rows, 'eve') - sumOf(rows, 'draw')
+    : /مسحوبات/.test(header) ? sumOf(rows, 'draw')
     : /إضافات/.test(header) ? sumOf(rows, 'eve') : null;
   const sumCell = (header, rows, isTotal) => {
     const v = sumValue(header, rows);
@@ -5157,7 +5160,8 @@ async function payrollAppendTempRows_(box, data){
   // خانة اليوم = نفس مربع خلية الموظف: أخضر لو نزل، وفاضي لو منزلش
   const boxStyle = 'min-width:70px;min-height:46px;display:flex;flex-direction:column;justify-content:center;text-align:center;font-size:11px;padding:3px 2px;line-height:1.35;cursor:default;';
   const dayCell = list => {
-    const boxes = (list.length ? list : [null]).map(r => r ? `
+    const boxes = (list.length ? list : [null]).map(r => r && r.draw ? `
+      <div class="d-input pay-cell pay-draw" style="${boxStyle}">${fmt(r.draw)} م</div>` : r ? `
       <div class="d-input pay-cell pay-add" title="${qEsc(r.project)}" style="${boxStyle}">
         <div>${r.wage ? fmt(r.wage) : '—'}${r.hours && r.hours !== 9 ? ` (${r.hours} س)` : ''}</div>
         ${r.eve ? `<div>🌙 ${fmt(r.eve)}</div>` : ''}
@@ -5172,7 +5176,7 @@ async function payrollAppendTempRows_(box, data){
     const days = dates.map(iso => {
       const list = inWeek.filter(r => r.date === iso);
       if (!isTotal) return dayCell(list);
-      return `<td style="${totalStyle}font-size:11px;">${list.length ? money(sumOf(list, 'wage') + sumOf(list, 'eve')) : ''}</td>`;
+      return `<td style="${totalStyle}font-size:11px;">${list.some(r => !r.draw) ? money(sumOf(list, 'wage') + sumOf(list, 'eve')) : ''}</td>`;
     }).join('');
     return days + wb.sumHeaders.map(h => sumCell(h, inWeek, isTotal)).join('');
   }).join('') + sepTd + data.monthSummaryHeaders.map(h => sumCell(h, rows.filter(r => blocks.some(wb => (wb.dayDates || []).includes(r.date))), isTotal)).join('');
@@ -5191,7 +5195,7 @@ async function payrollAppendTempRows_(box, data){
       ${data.monthSummaryHeaders.map(h => `<th style="background:#3a2f22;min-width:112px;">${qEsc(h)}</th>`).join('')}
     </tr>`;
   const bodyHtml = temps.map(t => {
-      const dayCount = new Set(t.rows.map(r => r.date)).size;
+      const dayCount = new Set(t.rows.filter(r => !r.draw).map(r => r.date)).size;
       return `<tr>${nameTd(`${qEsc(t.name)}<div style="font-size:10.5px;color:var(--muted);font-weight:400;">${dayCount} يوم</div>`)}${rowCells(t.rows, false)}</tr>`;
     }).join('')
     + `<tr>${nameTd('إجمالي المؤقتين', totalStyle)}${rowCells([].concat(...temps.map(t => t.rows)), true)}</tr>`;
@@ -5206,7 +5210,7 @@ async function payrollAppendTempRows_(box, data){
   const monthDates = new Set([].concat(...blocks.map(wb => wb.dayDates || [])));
   const list = temps.map(t => {
     const rows = t.rows.filter(r => monthDates.has(r.date)).sort((x, y) => x.date.localeCompare(y.date));
-    const dates = [...new Set(rows.map(r => r.date))];
+    const dates = [...new Set(rows.filter(r => !r.draw).map(r => r.date))];
     return {
       name: t.name,
       count: dates.length,
@@ -5214,6 +5218,7 @@ async function payrollAppendTempRows_(box, data){
       rates: [...new Set(rows.filter(r => r.wage).map(r => fmt(r.dailyRate)))].join(' / ') || '—',
       wage: sumOf(rows, 'wage'),
       eve: sumOf(rows, 'eve'),
+      draw: sumOf(rows, 'draw'),
     };
   });
   const td = 'padding:6px 10px;border-bottom:1px solid var(--border);text-align:right;';
@@ -5222,10 +5227,10 @@ async function payrollAppendTempRows_(box, data){
     <div style="margin-top:12px;overflow-x:auto;">
       <div style="font-weight:700;font-size:13px;margin-bottom:6px;">👷 ملخص العمالة المؤقتة</div>
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
-        <thead><tr>${['الاسم','عدد الأيام','نزل يوم','اليومية','الأجر','السهرات','الإجمالي'].map(h => `<th style="${td}">${h}</th>`).join('')}</tr></thead>
+        <thead><tr>${['الاسم','عدد الأيام','نزل يوم','اليومية','الأجر','السهرات','الإجمالي','خد','الباقي'].map(h => `<th style="${td}">${h}</th>`).join('')}</tr></thead>
         <tbody>
-          ${list.map(x => `<tr><td style="${td}font-weight:700;">${qEsc(x.name)}</td><td style="${td}">${x.count}</td><td style="${td}">${x.dates}</td><td style="${td}">${x.rates}</td><td style="${td}">${money(x.wage)}</td><td style="${td}">${money(x.eve)}</td><td style="${td}font-weight:700;">${money(x.wage + x.eve)}</td></tr>`).join('')}
-          <tr><td style="${td}font-weight:700;" colspan="4">الإجمالي (${list.length})</td><td style="${td}font-weight:700;">${money(sumOf(list, 'wage'))}</td><td style="${td}font-weight:700;">${money(sumOf(list, 'eve'))}</td><td style="${td}font-weight:700;">${money(total)}</td></tr>
+          ${list.map(x => `<tr><td style="${td}font-weight:700;">${qEsc(x.name)}</td><td style="${td}">${x.count}</td><td style="${td}">${x.dates}</td><td style="${td}">${x.rates}</td><td style="${td}">${money(x.wage)}</td><td style="${td}">${money(x.eve)}</td><td style="${td}font-weight:700;">${money(x.wage + x.eve)}</td><td style="${td}">${money(x.draw)}</td><td style="${td}font-weight:700;">${fmt(x.wage + x.eve - x.draw)}</td></tr>`).join('')}
+          <tr><td style="${td}font-weight:700;" colspan="4">الإجمالي (${list.length})</td><td style="${td}font-weight:700;">${money(sumOf(list, 'wage'))}</td><td style="${td}font-weight:700;">${money(sumOf(list, 'eve'))}</td><td style="${td}font-weight:700;">${money(total)}</td><td style="${td}font-weight:700;">${money(sumOf(list, 'draw'))}</td><td style="${td}font-weight:700;">${fmt(total - sumOf(list, 'draw'))}</td></tr>
         </tbody>
       </table>
     </div>`);
@@ -5816,7 +5821,7 @@ function _wrTempsHtml_(data, includeTotals){
   const days = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
   const dayName = s => { const p = String(s).split('-'); return `${days[new Date(+p[0], +p[1]-1, +p[2]).getDay()]} ${+p[2]}/${+p[1]}`; };
   const td = 'padding:5px 8px;border-bottom:1px solid #E7E0D4;text-align:right;';
-  const total = temps.reduce((s,t)=>s+t.total, 0);
+  const total = temps.reduce((s,t)=>s+t.total - (t.withdrawn||0), 0);
   const staffNet = (data.employees || []).reduce((s,e)=>s + qNum(((e.weekSummary||[]).find(x=>x.label==='صافي الأسبوع')||{}).value), 0);
   return `
     <div style="margin:14px 0;font-size:12px;">
@@ -5829,7 +5834,7 @@ function _wrTempsHtml_(data, includeTotals){
           </thead>
           <tbody>
             ${t.rows.map(r => `<tr><td style="${td}">${dayName(r.date)}</td><td style="${td}">${qEsc(r.project)}${r.hours && r.hours !== 9 ? ` (${r.hours} س)` : ''}</td><td style="${td}">${fmt(r.dailyRate)} ج</td><td style="${td}">${r.wage ? fmt(r.wage)+' ج' : '—'}</td><td style="${td}">${r.eve ? fmt(r.eve)+' ج' : '—'}</td></tr>`).join('')}
-            <tr><td colspan="3" style="${td}font-weight:700;">الصافي: ${fmt(t.total)} ج</td><td style="${td}font-weight:700;">${fmt(t.dayWages)} ج</td><td style="${td}font-weight:700;">${fmt(t.eveAmount)} ج</td></tr>
+            <tr><td colspan="3" style="${td}font-weight:700;">الصافي: ${fmt(t.total - (t.withdrawn||0))} ج${t.withdrawn ? ` (خد ${fmt(t.withdrawn)} ج من ${fmt(t.total)})` : ''}</td><td style="${td}font-weight:700;">${fmt(t.dayWages)} ج</td><td style="${td}font-weight:700;">${fmt(t.eveAmount)} ج</td></tr>
           </tbody>
         </table>`).join('')}
       <div style="font-weight:700;font-size:13px;">إجمالي المؤقتين: ${fmt(total)} ج</div>
@@ -7904,9 +7909,9 @@ async function renderDailyExpenses(token) {
 }
 function dPreloadEmployeesQuietly(token){
   if (DEMPLOYEE_NAMES_LOADED) return;
-  apiGet('listEmployees').then(res => {
+  Promise.all([apiGet('listEmployees'), dLoadTempNames_()]).then(([res, temps]) => {
     if (isStaleNav(token)) return; // لو المستخدم غيّر الصفحة قبل ما الطلب يخلص، منحدّثش حاجة
-    DEMPLOYEE_NAMES = (res.employees || []).map(e => ({ name: String(e.name || '').trim(), paymentType: e.paymentType === 'شهري' ? 'شهري' : 'اسبوعي' })).filter(e => e.name);
+    DEMPLOYEE_NAMES = dWithTemps_((res.employees || []).map(e => ({ name: String(e.name || '').trim(), paymentType: e.paymentType === 'شهري' ? 'شهري' : 'اسبوعي' })).filter(e => e.name), temps);
     DEMPLOYEE_NAMES_LOADED = true;
   }).catch(() => { /* فشل التحميل الصامت في الخلفية مش مشكلة — هيتجاب تاني عادي أول ما حد يدوس على 🧑 */ });
 }
@@ -8374,8 +8379,8 @@ function dToggleEmployeeTag(id, btnEl){
     position();
     box.classList.add('open');
     btnEl.classList.add('open');
-    apiGet('listEmployees').then(res => {
-      DEMPLOYEE_NAMES = (res.employees || []).map(e => ({ name: String(e.name || '').trim(), paymentType: e.paymentType === 'شهري' ? 'شهري' : 'اسبوعي' })).filter(e => e.name);
+    Promise.all([apiGet('listEmployees'), dLoadTempNames_()]).then(([res, temps]) => {
+      DEMPLOYEE_NAMES = dWithTemps_((res.employees || []).map(e => ({ name: String(e.name || '').trim(), paymentType: e.paymentType === 'شهري' ? 'شهري' : 'اسبوعي' })).filter(e => e.name), temps);
       DEMPLOYEE_NAMES_LOADED = true;
       // لو المستخدم لسه واقف فاتح نفس الصف، حدّث المحتوى بعد ما توصل البيانات
       if (box.classList.contains('open') && String(box.dataset.rowId) === String(id)) dRenderEmployeeList_(box, id);
@@ -8389,16 +8394,29 @@ function dToggleEmployeeTag(id, btnEl){
   box.classList.add('open');
   btnEl.classList.add('open');
 }
+// ⚠️ إضافة 2026-12-24: العمالة المؤقتة (اللي اشتغلت آخر 45 يوم) بتظهر في قايمة 🧑
+async function dLoadTempNames_(){
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const to = new Date(), from = new Date(); from.setDate(from.getDate() - 45); to.setDate(to.getDate() + 7);
+  try { const res = await apiGet('payrollTempWorkers', { from: iso(from), to: iso(to) }); return (res.temps || []).map(t => t.name); }
+  catch (e) { return []; }
+}
+function dWithTemps_(staff, temps){
+  const have = new Set(staff.map(e => e.name));
+  return staff.concat(temps.filter(n => !have.has(n)).map(name => ({ name, paymentType: 'مؤقت' })));
+}
 function dRenderEmployeeList_(box, id){
   if (!DEMPLOYEE_NAMES.length){
     box.innerHTML = '<div class="d-pop-hint" style="border-top:none;">مفيش موظفين متسجلين</div>';
   } else {
-    const weekly = DEMPLOYEE_NAMES.filter(e => e.paymentType !== 'شهري');
+    const weekly = DEMPLOYEE_NAMES.filter(e => e.paymentType === 'اسبوعي');
+    const temps = DEMPLOYEE_NAMES.filter(e => e.paymentType === 'مؤقت');
     const monthly = DEMPLOYEE_NAMES.filter(e => e.paymentType === 'شهري');
     const itemHtml = e => `<div class="d-quick-item" onmousedown="event.preventDefault();dPickEmployeeTag(${id}, '${e.name.replace(/'/g, "\\'")}')"><span class="d-pop-icon">🧑</span><span class="d-pop-label">${qEsc(e.name)}</span></div>`;
     let items = weekly.map(itemHtml).join('');
     if (weekly.length && monthly.length) items += `<div class="to-cs-divider">شهري</div>`;
     items += monthly.map(itemHtml).join('');
+    if (temps.length) items += `<div class="to-cs-divider">👷 عمالة مؤقتة</div>` + temps.map(itemHtml).join('');
     box.innerHTML = '<div class="d-pop-items">' + items + '</div><div class="d-pop-hint">هيتكتب: الاسم - مسحوبات</div>';
   }
 }
