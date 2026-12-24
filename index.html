@@ -446,6 +446,9 @@
   html.lm-native #pay-box .lm-stick{ position:sticky !important; right:0; }
   html.lm-native #pay-box .tbl-totals-row td.lm-stick{ z-index:3; }
   /* هيدر المرتبات بيتثبت كله كقطعة واحدة (الصفين مع بعض) وفوق أزرار الملاحظات */
+  /* عمود الأسامي فوق أزرار 📝 بتاعة خانات الأيام (z-index:2) وهي بتعدّي من تحته */
+  #pay-box tbody td.lm-stick{ z-index:3 !important; }
+  #pay-box tbody tr.tbl-totals-row td.lm-stick{ z-index:4 !important; }
   #pay-box .tbl-wrap-scroll thead{ position:sticky; top:0; z-index:5; }
   #pay-box .tbl-wrap-scroll thead th{ position:relative; top:auto; }
   .tbl-totals-row td{ background:var(--dark); color:var(--gold, #D4B483); font-weight:700; border-bottom:none; }
