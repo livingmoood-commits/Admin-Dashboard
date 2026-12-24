@@ -6565,6 +6565,19 @@ function payrollQaActionRowHtml_(emp, iso, ai, a){
     </div>`;
   }
 
+  if (a.type === 'جمعة') {
+    return `<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap;">
+      ${typeSelect}
+      <select class="d-input" style="width:auto;min-width:140px;" onchange="payrollQaSetProject('${qEsc(emp)}','${iso}',${ai},this.value)">
+        <option value="">اختار المشروع</option>
+        ${PAY_PROJECTS.map(p => `<option value="${qEsc(p)}" ${a.project===p?'selected':''}>${qEsc(p)}</option>`).join('')}
+      </select>
+      <input type="number" step="0.5" min="0" class="d-input" style="width:100px;" placeholder="ساعات (9)" value="${a.hours||''}" oninput="payrollQaSetHours('${qEsc(emp)}','${iso}',${ai},this.value)">
+      <input type="number" class="d-input" style="width:100px;" placeholder="المبلغ" value="${a.amount||''}" oninput="payrollQaSetAmount('${qEsc(emp)}','${iso}',${ai},this.value)">
+      <button type="button" class="btn btn-sm" onclick="payrollQaRemoveAction('${qEsc(emp)}','${iso}',${ai})">✕</button>
+    </div>`;
+  }
+
   if (a.type === 'سهرة') {
     return `<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap;">
       ${typeSelect}
@@ -6623,7 +6636,7 @@ function payrollQaSetType(emp, iso, ai, val){
     st.actions[iso][ai] = { type: 'ساعات_مشروع', project: cur.project || '', hours: cur.hours || '' };
   } else if (val === 'جمعة') {
     // الافتراضي يومية الموظف (بتاعة الشهر المفتوح)، وتقدر تغيّرها
-    const action = st.actions[iso][ai] = { type: 'جمعة', amount: cur.amount || '' };
+    const action = st.actions[iso][ai] = { type: 'جمعة', project: cur.project || '', hours: cur.hours || '', amount: cur.amount || '' };
     payrollQaRenderEditorsFor_(emp);
     if (!action.amount) _dailyRatesForOpenMonth_().then(rates => {
       if (action.amount || !st.actions[iso] || st.actions[iso][ai] !== action) return; // المستخدم كتب رقم أو غيّر الاختيار
@@ -6658,6 +6671,8 @@ async function payrollQaSave(force){
     return { employeeName: emp, entries };
   }).filter(a => a.entries.length); // موظف مختار بس ملوش ولا يوم — ميتبعتش خالص
   if (!assignments.length) { showToast('اختار يوم واحد على الأقل لموظف واحد على الأقل', 'error'); return; }
+  const noProj = assignments.find(as => as.entries.some(e => (e.actions || []).some(a => a.type === 'جمعة' && Number(a.amount) && !a.project)));
+  if (noProj) { showToast('اختار مشروع شغل الجمعة لـ ' + noProj.employeeName, 'error'); return; }
   const btn = document.getElementById('qa-save-btn');
   btn.disabled = true; btn.textContent = 'جاري الحفظ...';
   try {
@@ -6672,7 +6687,8 @@ async function payrollQaSave(force){
       if (ok) await payrollQaSave(true);
       return;
     }
-    showToast(assignments.length > 1 ? `تم الحفظ لـ ${assignments.length} موظفين` : 'تم الحفظ', 'success');
+    if (res.hoursLogErrors && res.hoursLogErrors.length) showToast('اتحفظ في المرتبات، بس: ' + res.hoursLogErrors.join(' • '), 'error');
+    else showToast(assignments.length > 1 ? `تم الحفظ لـ ${assignments.length} موظفين` : 'تم الحفظ', 'success');
     payrollLoadSheet(); // بيعيد رسم الجدول (وبيعمل reset لفورم الإضافة تلقائي عن طريق payrollQuickAddPanelHtml_)
   } catch(err) { showToast('خطأ: ' + (err.message || err), 'error'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = 'حفظ الإضافة'; } }
