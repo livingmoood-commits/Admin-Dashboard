@@ -4833,6 +4833,18 @@ async function _payrollHandleLoadError_(box, err, retryFn){
   if (retryBtn) retryBtn.addEventListener('click', () => { delete box.dataset.autoRetried; retryFn(); });
   showError(err);
 }
+// بيوقف الجدول على أول يوم (الجمعة) في الأسبوع الحالي، جنب عمود اسم الموظف على طول
+function payrollScrollToCurrentWeek_(wrap){
+  if (!wrap) return;
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const from = new Date(); from.setHours(12, 0, 0, 0);
+  from.setDate(from.getDate() - (from.getDay() + 2) % 7);
+  const to = new Date(from); to.setDate(to.getDate() + 6);
+  const target = [...wrap.querySelectorAll('thead th[data-iso]')].find(th => th.dataset.iso >= iso(from) && th.dataset.iso <= iso(to));
+  const nameCol = wrap.querySelector('thead th.lm-stick');
+  if (!target || !nameCol) return; // الشهر المعروض مفيهوش الأسبوع الحالي
+  wrap.scrollLeft += target.getBoundingClientRect().right - nameCol.getBoundingClientRect().left;
+}
 async function payrollLoadSheet(){
   // ⚡ إصلاح 2026-09-06 ("Cannot set properties of null (setting 'innerHTML')"):
   // لو الصفحة اتغيّرت (أو #pay-box اتشال/اتعمله إعادة بناء) في نفس اللحظة اللي
@@ -4844,8 +4856,10 @@ async function payrollLoadSheet(){
   // نحفظ مكان السكرول (يمين/شمال + فوق/تحت) بتاع الجدول القديم قبل ما نمسحه،
   // عشان بعد إعادة التحميل (مثلاً بعد تعديل خلية) نرجّعه لنفس المكان — بدل ما
   // يرجع يبدأ من أول الشهر (الأسبوع الأول) كل مرة وتضطر تلف تاني.
+  const viewKey = PAYSTATE.year + '-' + PAYSTATE.monthIndex + '-' + PAYSTATE.kind;
   const prevWrap = box.querySelector('.tbl-wrap-scroll');
-  const prevScroll = prevWrap ? { left: prevWrap.scrollLeft, top: prevWrap.scrollTop } : null;
+  // بنحتفظ بمكان السكرول بس لو ده نفس الشهر ونفس التبويب (إعادة تحميل بعد تعديل)
+  const prevScroll = prevWrap && prevWrap.dataset.payView === viewKey ? { left: prevWrap.scrollLeft, top: prevWrap.scrollTop } : null;
   box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
   try {
     const data = await apiGet('payrollGetSheet', { year: PAYSTATE.year, monthIndex: PAYSTATE.monthIndex, kind: PAYSTATE.kind });
@@ -4854,9 +4868,11 @@ async function payrollLoadSheet(){
     PAYSTATE.data = data;
     if (!data.exists){ box.innerHTML = `<div class="panel"><div class="empty">شيت "${qEsc(data.sheetName)}" لسه مش موجود — ابنيه الأول من منيو "نظام المرتبات" في الشيت.</div></div>`; return; }
     payrollRenderTable();
-    if (prevScroll) {
-      const wrap = box.querySelector('.tbl-wrap-scroll');
-      if (wrap) { wrap.scrollLeft = prevScroll.left; wrap.scrollTop = prevScroll.top; }
+    const wrap = box.querySelector('.tbl-wrap-scroll');
+    if (wrap) {
+      wrap.dataset.payView = viewKey;
+      if (prevScroll) { wrap.scrollLeft = prevScroll.left; wrap.scrollTop = prevScroll.top; }
+      else requestAnimationFrame(() => payrollScrollToCurrentWeek_(wrap));
     }
   } catch(err){ if (_currentPage === 'payroll') await _payrollHandleLoadError_(box, err, payrollLoadSheet); else showError(err); }
 }
@@ -5169,6 +5185,12 @@ let _wrLastReport = null;
 // يستبدل محتوى المودال بتاع دوسة أحدث بالغلط.
 let _wrOpenModalToken = 0;
 
+// رقم الأسبوع جنب تاريخه: "2 (11/12–17/12)"
+function wrWeekName_(label){
+  const i = ((PAYSTATE.data && PAYSTATE.data.weekHeaderBlocks) || []).findIndex(w => w.label === label);
+  return i < 0 ? label : (i + 1) + ' (' + label + ')';
+}
+
 async function payrollOpenWeeklyReportModal(data){
   const weeks = (data && data.weekHeaderBlocks) || [];
   if (!weeks.length){ showToast('مفيش أسابيع في الشهر ده', 'error'); return; }
@@ -5209,7 +5231,7 @@ async function payrollOpenWeeklyReportModal(data){
     <div class="field" style="margin-bottom:14px;">
       <label>الأسبوع</label>
       <select class="d-input" id="wrWeekSelect">
-        ${weeks.map((w,i) => `<option value="${i}">الأسبوع ${qEsc(w.label)}</option>`).join('')}
+        ${weeks.map((w,i) => `<option value="${i}">الأسبوع ${i + 1} (${qEsc(w.label)})</option>`).join('')}
       </select>
     </div>
     <div class="field" style="margin-bottom:14px;">
@@ -5718,7 +5740,7 @@ function renderWeeklyReportModal_(data, selectedNames, includeTotals){
   }).join('') : '<div class="empty">مفيش موظفين مختارين</div>';
 
   openCardModal(`
-    <div class="cd-head"><h3>تقرير الأسبوع ${qEsc(data.weekLabel)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
+    <div class="cd-head"><h3>تقرير الأسبوع ${qEsc(wrWeekName_(data.weekLabel))}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
     <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
       <button class="btn btn-outline btn-sm" onclick="payrollOpenWeeklyReportModal(PAYSTATE.data)">← رجوع للاختيار</button>
       <button class="btn btn-primary btn-sm" onclick="payrollPrintWeeklyReport()">⬇ تحميل PDF</button>
@@ -5838,7 +5860,7 @@ function payrollBuildWeeklyReportPdfHtml_(data){
   <body><div style="padding:24px 28px;">
     <div class="brand-block"><div class="brand-title">Living <span>Mood</span></div><div class="brand-sub">Interior Design &amp; Furniture</div></div>
     <h2 style="text-align:center;margin-bottom:4px;">تقرير اسبوعي — الموظفين الاسبوعيين</h2>
-    <p style="text-align:center;color:#6B5E4E;font-size:12.5px;margin-bottom:18px;">الأسبوع ${qEsc(data.weekLabel)} &nbsp;(${qEsc(data.from)} → ${qEsc(data.to)})</p>
+    <p style="text-align:center;color:#6B5E4E;font-size:12.5px;margin-bottom:18px;">الأسبوع ${qEsc(wrWeekName_(data.weekLabel))} &nbsp;(${qEsc(data.from)} → ${qEsc(data.to)})</p>
     ${sections}
     ${grandTotalsHtml}
     ${perEmployeeHtml}
@@ -5970,7 +5992,7 @@ function renderMonthlyReportModal_(data, selectedNames, includeTotals){
 
   openCardModal(`
     <div class="cd-head"><h3>تقرير شهري — ${qEsc(data.monthLabel)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
-    <p style="font-size:11.5px;color:var(--muted);margin-bottom:10px;">الأسابيع المحسوبة: ${qEsc((data.weekLabels||[]).join('، '))}</p>
+    <p style="font-size:11.5px;color:var(--muted);margin-bottom:10px;">الأسابيع المحسوبة: ${qEsc((data.weekLabels||[]).map((l,i) => 'الأسبوع ' + (i + 1) + ' (' + l + ')').join('، '))}</p>
     <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
       <button class="btn btn-outline btn-sm" onclick="payrollOpenMonthlyNameSelect_(_mrLastReport)">← رجوع للاختيار</button>
       <button class="btn btn-primary btn-sm" onclick="payrollPrintMonthlyReport()">⬇ تحميل PDF</button>
@@ -6063,7 +6085,7 @@ function payrollBuildMonthlyReportPdfHtml_(data){
   <body><div style="padding:24px 28px;">
     <div class="brand-block"><div class="brand-title">Living <span>Mood</span></div><div class="brand-sub">Interior Design &amp; Furniture</div></div>
     <h2 style="text-align:center;margin-bottom:4px;">تقرير شهري — الموظفين الاسبوعيين</h2>
-    <p style="text-align:center;color:#6B5E4E;font-size:12.5px;margin-bottom:18px;">${qEsc(data.monthLabel)} &nbsp;(${qEsc((data.weekLabels||[]).join('، '))})</p>
+    <p style="text-align:center;color:#6B5E4E;font-size:12.5px;margin-bottom:18px;">${qEsc(data.monthLabel)} &nbsp;(${qEsc((data.weekLabels||[]).map((l,i) => 'الأسبوع ' + (i + 1) + ': ' + l).join('، '))})</p>
     ${sections}
     ${grandTotalsHtml}
     <div class="footer">Living Mood</div>
