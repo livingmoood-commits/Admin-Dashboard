@@ -443,6 +443,8 @@
   .tbl-wrap-scroll{ overflow:auto; max-height:520px; }
   .tbl-wrap-scroll thead th{ position:sticky; top:0; z-index:1; }
   .empty{ text-align:center; color:var(--muted); padding:24px; font-size:13px; }
+  html.lm-native #pay-box .lm-stick{ position:sticky !important; right:0; }
+  html.lm-native #pay-box .tbl-totals-row td.lm-stick{ z-index:3; }
   .tbl-totals-row td{ background:var(--dark); color:var(--gold, #D4B483); font-weight:700; border-bottom:none; }
   .tbl-totals-row:hover td{ background:var(--dark); }
   .tbl-wrap-scroll .tbl-totals-row td{ position:sticky; bottom:0; z-index:2; }
@@ -5043,7 +5045,7 @@ function payrollRenderWeeklyTable_(box, data){
     }).join('');
     const monthTotalsHtml = data.totals.monthSummaryCells.map(v => `<td data-sum-idx="${totFlatIdx++}">${qEsc(v)}</td>`).join('');
     totalsHtml = `<tr class="tbl-totals-row">
-      <td>الإجمالي</td>
+      <td class="lm-stick">الإجمالي</td>
       ${weeksTotalHtml}
       ${sepTd}
       ${monthTotalsHtml}
@@ -5100,7 +5102,12 @@ function payrollAlignTempTable_(mainWrap, tempWrap){
   }));
   tempWrap.scrollLeft = mainWrap.scrollLeft;
   const sync = (from, to) => from.addEventListener('scroll', () => {
-    if (Math.abs(to.scrollLeft - from.scrollLeft) > 1) to.scrollLeft = from.scrollLeft;
+    // سكرول جاي من المزامنة نفسها — منرجعوش للجدول التاني عشان ميشدوش بعض
+    const echo = from._syncedTo; from._syncedTo = null;
+    if (echo != null && Math.abs(from.scrollLeft - echo) <= 1) return;
+    if (Math.abs(to.scrollLeft - from.scrollLeft) <= 1) return;
+    to._syncedTo = from.scrollLeft;
+    to.scrollLeft = from.scrollLeft;
   }, { passive: true });
   sync(mainWrap, tempWrap);
   sync(tempWrap, mainWrap);
@@ -18912,8 +18919,10 @@ async function matHistDoDelete(usageId){
 // position:sticky; right:0 جوه سكرول أفقي RTL — سفاري الآيفون بيحسب مكانه غلط فبيرميه بره الشاشة
 // والعمود يفضل فاضي. البديل: الخلايا اللي عليها .lm-stick بتتزق بـtransform مع السكرول (شغال في كل المتصفحات).
 (function(){
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isIOS) document.documentElement.classList.add('lm-native');
   function fix(wrap){
-    const cells = wrap.querySelectorAll('.lm-stick');
+    const cells = [...wrap.querySelectorAll('.lm-stick')].filter(c => isIOS || !c.closest('#pay-box'));
     if (!cells.length) return;
     const first = cells[0];
     const cur = parseFloat(first.dataset.lmTx || '0');
