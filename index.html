@@ -5196,7 +5196,7 @@ async function payrollAppendTempRows_(box, data){
     </tr>`;
   const bodyHtml = temps.map(t => {
       const dayCount = new Set(t.rows.filter(r => !r.draw).map(r => r.date)).size;
-      return `<tr>${nameTd(`${qEsc(t.name)}<div style="font-size:10.5px;color:var(--muted);font-weight:400;">${dayCount} يوم</div>`)}${rowCells(t.rows, false)}</tr>`;
+      return `<tr>${nameTd(`${qEsc(t.name)}<div style="font-size:10.5px;color:var(--muted);font-weight:400;">${dayCount} يوم</div>${t.phone ? `<div dir="ltr" style="font-size:11px;font-weight:400;">📞 ${qEsc(t.phone)}</div>` : ''}`)}${rowCells(t.rows, false)}</tr>`;
     }).join('')
     + `<tr>${nameTd('إجمالي المؤقتين', totalStyle)}${rowCells([].concat(...temps.map(t => t.rows)), true)}</tr>`;
   // جدول منفصل تحت جدول الموظفين: من غير فريز فوق/تحت، عشان هيدر وإجمالي الموظفين المتثبتين ميركبوش عليه
@@ -5213,6 +5213,7 @@ async function payrollAppendTempRows_(box, data){
     const dates = [...new Set(rows.filter(r => !r.draw).map(r => r.date))];
     return {
       name: t.name,
+      phone: t.phone || '',
       count: dates.length,
       dates: dates.map(d => Number(d.slice(8, 10)) + '/' + Number(d.slice(5, 7))).join('، '),
       rates: [...new Set(rows.filter(r => r.wage).map(r => fmt(r.dailyRate)))].join(' / ') || '—',
@@ -5227,10 +5228,10 @@ async function payrollAppendTempRows_(box, data){
     <div style="margin-top:12px;overflow-x:auto;">
       <div style="font-weight:700;font-size:13px;margin-bottom:6px;">👷 ملخص العمالة المؤقتة</div>
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
-        <thead><tr>${['الاسم','عدد الأيام','نزل يوم','اليومية','الأجر','السهرات','الإجمالي','خد','الباقي'].map(h => `<th style="${td}">${h}</th>`).join('')}</tr></thead>
+        <thead><tr>${['الاسم','التليفون','عدد الأيام','نزل يوم','اليومية','الأجر','السهرات','الإجمالي','خد','الباقي'].map(h => `<th style="${td}">${h}</th>`).join('')}</tr></thead>
         <tbody>
-          ${list.map(x => `<tr><td style="${td}font-weight:700;">${qEsc(x.name)}</td><td style="${td}">${x.count}</td><td style="${td}">${x.dates}</td><td style="${td}">${x.rates}</td><td style="${td}">${money(x.wage)}</td><td style="${td}">${money(x.eve)}</td><td style="${td}font-weight:700;">${money(x.wage + x.eve)}</td><td style="${td}">${money(x.draw)}</td><td style="${td}font-weight:700;">${fmt(x.wage + x.eve - x.draw)}</td></tr>`).join('')}
-          <tr><td style="${td}font-weight:700;" colspan="4">الإجمالي (${list.length})</td><td style="${td}font-weight:700;">${money(sumOf(list, 'wage'))}</td><td style="${td}font-weight:700;">${money(sumOf(list, 'eve'))}</td><td style="${td}font-weight:700;">${money(total)}</td><td style="${td}font-weight:700;">${money(sumOf(list, 'draw'))}</td><td style="${td}font-weight:700;">${fmt(total - sumOf(list, 'draw'))}</td></tr>
+          ${list.map(x => `<tr><td style="${td}font-weight:700;">${qEsc(x.name)}</td><td style="${td}" dir="ltr">${x.phone ? `<a href="tel:${qEsc(x.phone)}">${qEsc(x.phone)}</a>` : '—'}</td><td style="${td}">${x.count}</td><td style="${td}">${x.dates}</td><td style="${td}">${x.rates}</td><td style="${td}">${money(x.wage)}</td><td style="${td}">${money(x.eve)}</td><td style="${td}font-weight:700;">${money(x.wage + x.eve)}</td><td style="${td}">${money(x.draw)}</td><td style="${td}font-weight:700;">${fmt(x.wage + x.eve - x.draw)}</td></tr>`).join('')}
+          <tr><td style="${td}font-weight:700;" colspan="5">الإجمالي (${list.length})</td><td style="${td}font-weight:700;">${money(sumOf(list, 'wage'))}</td><td style="${td}font-weight:700;">${money(sumOf(list, 'eve'))}</td><td style="${td}font-weight:700;">${money(total)}</td><td style="${td}font-weight:700;">${money(sumOf(list, 'draw'))}</td><td style="${td}font-weight:700;">${fmt(total - sumOf(list, 'draw'))}</td></tr>
         </tbody>
       </table>
     </div>`);
@@ -5829,7 +5830,7 @@ function _wrTempsHtml_(data, includeTotals){
       ${temps.map(t => `
         <table style="width:100%;border-collapse:collapse;margin-bottom:12px;page-break-inside:avoid;">
           <thead>
-            <tr><th colspan="5" style="padding:7px 8px;background:#1E1A15;color:#D4B483;text-align:right;">${qEsc(t.name)}</th></tr>
+            <tr><th colspan="5" style="padding:7px 8px;background:#1E1A15;color:#D4B483;text-align:right;">${qEsc(t.name)}${t.phone ? ` — <span dir="ltr">${qEsc(t.phone)}</span>` : ''}</th></tr>
             <tr>${['اليوم','المشروع','اليومية','الأجر','السهرة'].map(x=>`<th style="${td}">${x}</th>`).join('')}</tr>
           </thead>
           <tbody>
@@ -15694,7 +15695,7 @@ function toQfRestore_(){
       perEmp[name] = { dates, rows, lastIso: dates.indexOf(st.lastIso) !== -1 ? st.lastIso : (dates[dates.length - 1] || null), collapsed: !!st.collapsed };
     });
     const temps = {};
-    if (d.temps && typeof d.temps === 'object') Object.keys(d.temps).forEach(n => { const t = d.temps[n] || {}; temps[n] = { dailyRate: Number(t.dailyRate) || 0, eveningRate: Number(t.eveningRate) || 0 }; });
+    if (d.temps && typeof d.temps === 'object') Object.keys(d.temps).forEach(n => { const t = d.temps[n] || {}; temps[n] = { dailyRate: Number(t.dailyRate) || 0, eveningRate: Number(t.eveningRate) || 0, phone: String(t.phone || '') }; });
     if (!emps.length && !Object.keys(temps).length) { localStorage.removeItem(TO_QF_LS_KEY); return; }
     TO_QF.emps = emps; TO_QF.perEmp = perEmp; TO_QF_TEMPS = temps;
     if (d.rates && typeof d.rates === 'object') Object.keys(d.rates).forEach(n => { if (emps.indexOf(n) !== -1) { const t = d.rates[n] || {}; TO_QF_RATES[n] = { dailyRate: Number(t.dailyRate) || 0, eveningRate: Number(t.eveningRate) || 0 }; } });
@@ -16763,10 +16764,11 @@ function toQfFormHtml_(){
         ${TO_QF_TEMP_OPEN ? '' : `<button type="button" class="btn btn-outline btn-sm" style="border-style:dashed;" onclick="TO_QF_TEMP_OPEN=true;toQfRenderBox_();">+ إضافة موظف (مش في المرتبات)</button>`}
       </div>
       ${TO_QF_TEMP_OPEN ? `
-        <div class="toqf-day" style="display:grid;grid-template-columns:minmax(140px,1.4fr) 1fr 1fr auto auto;gap:6px;align-items:center;">
+        <div class="toqf-day" style="display:grid;grid-template-columns:minmax(140px,1.4fr) 1fr 1fr 1fr auto auto;gap:6px;align-items:center;">
           <input class="d-input" id="toqfTempName" placeholder="اسم الموظف">
           <input type="text" inputmode="decimal" class="d-input ltr-num" id="toqfTempDaily" placeholder="اليومية (ج)" onkeypress="return /[0-9.]/.test(event.key)">
           <input type="text" inputmode="decimal" class="d-input ltr-num" id="toqfTempEve" placeholder="سعر السهرة (اختياري)" onkeypress="return /[0-9.]/.test(event.key)">
+          <input type="tel" inputmode="tel" class="d-input ltr-num" id="toqfTempPhone" placeholder="التليفون (اختياري)">
           <button type="button" class="btn btn-primary btn-sm" onclick="toQfAddTemp_()">إضافة</button>
           <button type="button" class="btn btn-outline btn-sm" onclick="TO_QF_TEMP_OPEN=false;toQfRenderBox_();">إلغاء</button>
           <div class="msg" id="toqfTempMsg" style="grid-column:1/-1;"></div>
@@ -16825,6 +16827,7 @@ function toQfEmpCardHtml_(emp, ei, weekDates){
         <div class="toqf-chips" style="margin-bottom:8px;font-size:12px;">
           <span>اليومية</span><input type="text" inputmode="decimal" class="d-input ltr-num${toQfErrHas_(emp + '|rate')}" style="width:96px;" value="${qEsc(String(toQfRate_(emp).dailyRate || ''))}" onkeypress="return /[0-9.]/.test(event.key)" oninput="toQfSetTempRate_(${ei},'dailyRate',this.value)">
           <span>سعر السهرة</span><input type="text" inputmode="decimal" class="d-input ltr-num${toQfErrHas_(emp + '|eveRate')}" style="width:96px;" value="${qEsc(String(toQfRate_(emp).eveningRate || ''))}" onkeypress="return /[0-9.]/.test(event.key)" oninput="toQfSetTempRate_(${ei},'eveningRate',this.value)">
+          ${TO_QF_TEMPS[emp] ? `<span>التليفون</span><input type="tel" inputmode="tel" class="d-input ltr-num" style="width:140px;" placeholder="اختياري" value="${qEsc(TO_QF_TEMPS[emp].phone || '')}" onchange="toQfSetTempPhone_(${ei},this.value)">` : ''}
         </div>` : ''}
       <div class="toqf-chips">${weekDates.map(dayChip).join('')}</div>
       ${st.dates.slice().sort().map(iso => toQfDayHtml_(ei, iso, st)).join('')}
@@ -16954,10 +16957,22 @@ function toQfAddTemp_(){
   // دلوقتي الفحص على الأسامي الظاهرة فوق بس (مرتبات شهر الأسبوع المعروض).
   if ((TO_QF._chipList || TO_STATE.craftsmen).some(c => c.name === name)) return err('"' + name + '" موجود في الأسامي فوق — اختاره من هناك');
   if (TO_QF_TEMPS[name]) return err('"' + name + '" متضاف بالفعل');
-  TO_QF_TEMPS[name] = { dailyRate: daily, eveningRate: eve };
+  const phone = (document.getElementById('toqfTempPhone').value || '').trim();
+  TO_QF_TEMPS[name] = { dailyRate: daily, eveningRate: eve, phone };
+  if (phone) toQfSaveTempPhone_(name, phone);
   TO_QF.emps.push(name); TO_QF.perEmp[name] = { dates: [], rows: {}, lastIso: null };
   TO_QF_TEMP_OPEN = false;
   toQfRenderBox_();
+}
+function toQfSaveTempPhone_(name, phone){
+  apiPost('setTempPhone', { name, phone }).then(r => { if (!r || !r.success) throw new Error((r && r.error) || ''); })
+    .catch(() => showToast('رقم التليفون متحفظش — اكتبه تاني', 'error'));
+}
+function toQfSetTempPhone_(ei, value){
+  const name = TO_QF.emps[ei], t = TO_QF_TEMPS[name]; if (!t) return;
+  t.phone = String(value || '').trim();
+  toQfPersist_();
+  toQfSaveTempPhone_(name, t.phone);
 }
 function toQfToggleTemp_(i){
   const name = Object.keys(TO_QF_TEMPS)[i]; if (name === undefined) return;
