@@ -6888,26 +6888,72 @@ function payrollMarkDebts_(){
   const data = PAYSTATE.data, box = document.getElementById('pay-box');
   if (!box || !data || !data.weekHeaderBlocks || PAYSTATE.kind === 'monthly') return;
   const rates = data.dailyRates || {};
+  const debts = [];
   box.querySelectorAll('.tbl-wrap-scroll tbody tr[data-emp]').forEach(tr => {
     const rate = Number(rates[String(tr.dataset.emp).trim()]) || 0;
     tr.querySelectorAll('.pay-debt').forEach(el => el.remove());
+    const nameTd = tr.querySelector('td.pay-emp-name');
+    if (nameTd) { nameTd.style.background = 'var(--white)'; nameTd.style.color = ''; nameTd.style.cursor = ''; nameTd.title = ''; nameTd.onclick = null; }
     if (!rate) return; // من غير يومية منقدرش نحسب — منخمنش
     const cell = i => tr.querySelector(`td[data-sum-idx="${i}"]`);
     const mark = (td, raw) => {
-      if (td && raw < -0.004) td.insertAdjacentHTML('beforeend', `<div class="pay-debt" style="color:var(--red);font-weight:800;font-size:12px;">عليه ${fmt(Math.round(-raw * 100) / 100)}</div>`);
+      if (td && raw < -0.004) td.insertAdjacentHTML('beforeend', `<div class="pay-debt" style="color:var(--red);font-weight:800;font-size:12px;"><bdi dir="ltr">-${fmt(Math.round(-raw * 100) / 100)}</bdi></div>`);
     };
     let start = 0, monthRaw = 0;
-    data.weekHeaderBlocks.forEach(wb => {
+    const mine = [];
+    data.weekHeaderBlocks.forEach((wb, wi) => {
       const col = re => wb.sumHeaders.findIndex(h => re.test(h));
       const val = re => { const td = cell(start + col(re)); return td ? parseFloat(td.textContent.replace(/[^\d.\-]/g, '')) || 0 : 0; };
       const raw = (6 - val(/أيام الغياب/) - val(/خصم أيام/)) * rate + val(/قيمة الأوفر/) + val(/إضافات/) - val(/خصومات/) - val(/مسحوبات/);
       mark(cell(start + col(/صافي/)), raw);
+      if (raw < -0.004) mine.push({ name: tr.dataset.emp, week: wb.label, sumIdx: start + col(/صافي/), amount: Math.round(-raw * 100) / 100 });
       monthRaw += raw;
       start += wb.sumHeaders.length;
     });
     const mi = data.monthSummaryHeaders.findIndex(h => /صافي/.test(h));
     if (mi >= 0) mark(cell(start + mi), monthRaw);
+    if (nameTd && mine.length) {
+      nameTd.style.background = 'var(--red)'; nameTd.style.color = '#fff'; nameTd.style.cursor = 'pointer';
+      nameTd.title = 'عليه فلوس — دوس تروح للأسبوع';
+      // لو عليه في أكتر من أسبوع: أول دوسة على أحدث أسبوع، وكل دوسة بعدها على اللي قبله
+      let n = 0;
+      nameTd.onclick = e => { if (e.target.closest('button')) return; const d = mine[mine.length - 1 - (n++ % mine.length)]; payrollGoToDebt_(d.name, d.sumIdx); };
+      debts.push(...mine);
+    }
   });
+  payrollDebtList_(box, debts);
+}
+
+// قايمة المديونين تحت العمالة المؤقتة: اسم + أسبوع + المبلغ، ودوسة توديك للخانة
+function payrollDebtList_(box, debts){
+  const panel = box.querySelector('.panel'); if (!panel) return;
+  const old = panel.querySelector('.pay-debt-list'); if (old) old.remove();
+  if (!debts.length) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'pay-debt-list';
+  wrap.style.cssText = 'margin-top:14px;';
+  wrap.innerHTML = `<div style="font-weight:700;font-size:13px;margin-bottom:6px;color:var(--red);">عليهم فلوس (${debts.length})</div>`;
+  debts.forEach(d => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.style.cssText = 'display:flex;gap:12px;width:100%;align-items:center;padding:8px 12px;margin-bottom:4px;border:1px solid var(--red);border-radius:8px;background:#fbe9e7;color:var(--red);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;text-align:right;';
+    b.innerHTML = `<span style="flex:1;">${qEsc(d.name)}</span><span>الأسبوع ${qEsc(d.week)}</span><bdi dir="ltr">-${fmt(d.amount)}</bdi>`;
+    b.onclick = () => payrollGoToDebt_(d.name, d.sumIdx);
+    wrap.appendChild(b);
+  });
+  panel.appendChild(wrap);
+}
+
+function payrollGoToDebt_(name, sumIdx){
+  const wrap = document.querySelector('#pay-box .tbl-wrap-scroll'); if (!wrap) return;
+  const tr = [...wrap.querySelectorAll('tbody tr[data-emp]')].find(r => r.dataset.emp === name);
+  const td = tr && tr.querySelector(`td[data-sum-idx="${sumIdx}"]`); if (!td) return;
+  wrap.scrollIntoView({ block: 'nearest' });
+  const w = wrap.getBoundingClientRect(), c = td.getBoundingClientRect();
+  wrap.scrollBy({ left: (c.left + c.width / 2) - (w.left + w.width / 2), top: (c.top + c.height / 2) - (w.top + w.height / 2), behavior: 'smooth' });
+  td.style.outline = '3px solid var(--red)'; td.style.outlineOffset = '-3px';
+  clearTimeout(td._debtTimer);
+  td._debtTimer = setTimeout(() => { td.style.outline = ''; }, 2500);
 }
 
 // بيحدّث خلايا الملخص (sm-cell) وصف الإجمالي في مكانهم في الـ DOM من غير ما
