@@ -5081,6 +5081,31 @@ function payrollRenderWeeklyTable_(box, data){
   });
 }
 
+// أعمدة جدول المؤقتين بنفس عرض أعمدة الجدول اللي فوق، والاتنين بيتحركوا يمين/شمال مع بعض
+function payrollAlignTempTable_(mainWrap, tempWrap){
+  // مكان سكرول الجدول اللي فوق (على الشمال) عشان الجدولين يبقوا بنفس العرض المرئي
+  tempWrap.style.marginLeft = (mainWrap.offsetWidth - mainWrap.clientWidth) + 'px';
+  const pairs = [];
+  [0, 1].forEach(ri => {
+    const top = mainWrap.querySelector('thead').rows[ri].cells;
+    const bottom = tempWrap.querySelector('thead').rows[ri].cells;
+    // الصف الأول فيه عناوين مجمّعة — بناخد منه عمود الاسم بس
+    for (let i = 0; i < (ri ? top.length : 1); i++) if (top[i] && bottom[i]) pairs.push([top[i], bottom[i]]);
+  });
+  // لكل عمود بناخد العرض الأكبر من الجدولين ونطبقه على الاتنين
+  const widths = pairs.map(([a, b]) => Math.max(a.getBoundingClientRect().width, b.getBoundingClientRect().width));
+  pairs.forEach((pair, i) => pair.forEach(th => {
+    th.style.boxSizing = 'border-box';
+    th.style.width = th.style.minWidth = widths[i] + 'px';
+  }));
+  tempWrap.scrollLeft = mainWrap.scrollLeft;
+  const sync = (from, to) => from.addEventListener('scroll', () => {
+    if (Math.abs(to.scrollLeft - from.scrollLeft) > 1) to.scrollLeft = from.scrollLeft;
+  }, { passive: true });
+  sync(mainWrap, tempWrap);
+  sync(tempWrap, mainWrap);
+}
+
 // صفوف العمالة المؤقتة تحت جدول المرتبات الاسبوعي — نفس أعمدة الأيام والأسابيع.
 // إجمالي الموظفين فوق زي ما هو، والمؤقتين ليهم صف إجمالي لوحدهم.
 async function payrollAppendTempRows_(box, data){
@@ -5142,23 +5167,26 @@ async function payrollAppendTempRows_(box, data){
   // هيدر لجدول المؤقتين بنفس هيدر الجدول اللي فوق (أيام + أعمدة الملخص)
   const sepTh = '<th style="width:8px;background:var(--gold);padding:0;" rowspan="2"></th>';
   const headHtml = `<tr>
-      <th rowspan="2" class="lm-stick" style="position:sticky;background:var(--dark);z-index:2;">👷 عمالة مؤقتة</th>
+      <th rowspan="2" class="lm-stick" style="position:relative;background:var(--dark);z-index:2;">👷 عمالة مؤقتة</th>
       ${blocks.map(wb => `<th colspan="${wb.dayHeaders.length + wb.sumHeaders.length}" style="background:#3a2f22;">الأسبوع ${qEsc(wb.label)}</th>`).join('')}
       ${sepTh}
       <th colspan="${data.monthSummaryHeaders.length}" style="background:#3a2f22;">إجمالي الشهر</th>
     </tr><tr>
-      ${blocks.map(wb => wb.dayHeaders.map(h => `<th style="min-width:70px;white-space:pre-line;">${qEsc(h)}</th>`).join('')
+      ${blocks.map(wb => wb.dayHeaders.map((h, i) => `<th data-iso="${qEsc((wb.dayDates || [])[i] || '')}" style="min-width:70px;white-space:pre-line;">${qEsc(h)}</th>`).join('')
         + wb.sumHeaders.map(h => `<th style="background:#efe6d6;color:var(--dark);min-width:100px;font-size:12.5px;">${qEsc(h)}</th>`).join('')).join('')}
       ${data.monthSummaryHeaders.map(h => `<th style="background:#3a2f22;min-width:112px;">${qEsc(h)}</th>`).join('')}
     </tr>`;
-  const html = headHtml
-    + temps.map(t => {
+  const bodyHtml = temps.map(t => {
       const dayCount = new Set(t.rows.map(r => r.date)).size;
       return `<tr>${nameTd(`${qEsc(t.name)}<div style="font-size:10.5px;color:var(--muted);font-weight:400;">${dayCount} يوم</div>`)}${rowCells(t.rows, false)}</tr>`;
     }).join('')
     + `<tr>${nameTd('إجمالي المؤقتين', totalStyle)}${rowCells([].concat(...temps.map(t => t.rows)), true)}</tr>`;
-  const bodies = table.tBodies;
-  bodies[bodies.length - 1].insertAdjacentHTML('beforeend', html);
+  // جدول منفصل تحت جدول الموظفين: من غير فريز فوق/تحت، عشان هيدر وإجمالي الموظفين المتثبتين ميركبوش عليه
+  const mainWrap = table.closest('.tbl-wrap-scroll');
+  mainWrap.insertAdjacentHTML('afterend', `<div class="tbl-wrap pay-temps-wrap" style="margin-top:14px;">
+    <table style="width:auto;border-collapse:separate;border-spacing:0;"><thead>${headHtml}</thead><tbody>${bodyHtml}</tbody></table></div>`);
+  const tempWrap = mainWrap.nextElementSibling;
+  payrollAlignTempTable_(mainWrap, tempWrap);
 
   // ملخص سريع للمؤقتين تحت الجدول: نزل كام يوم وإمتى وبكام والسهرات
   const monthDates = new Set([].concat(...blocks.map(wb => wb.dayDates || [])));
@@ -5176,7 +5204,7 @@ async function payrollAppendTempRows_(box, data){
   });
   const td = 'padding:6px 10px;border-bottom:1px solid var(--border);text-align:right;';
   const total = sumOf(list, 'wage') + sumOf(list, 'eve');
-  table.closest('.tbl-wrap-scroll').insertAdjacentHTML('afterend', `
+  tempWrap.insertAdjacentHTML('afterend', `
     <div style="margin-top:12px;overflow-x:auto;">
       <div style="font-weight:700;font-size:13px;margin-bottom:6px;">👷 ملخص العمالة المؤقتة</div>
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
