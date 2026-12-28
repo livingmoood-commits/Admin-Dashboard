@@ -9939,12 +9939,13 @@ async function revmSave_(){
     else await apiPost('addProjectRevenueEntry', payload);
     REVM.editId = null;
     showToast('✅ اتحفظ الإيراد');
+    pjArchRefresh_();
     await revmLoad_();
   } catch (err) { msg.className = 'msg err'; msg.style.display = 'block'; msg.textContent = 'خطأ: ' + (err.message || err); btn.disabled = false; }
 }
 async function revmDelete_(id){
   if (!(await openGenConfirm('متأكد إنك عاوز تمسح الإيراد ده؟', 'حذف إيراد'))) { revmRender_(); return; }
-  try { await apiPost('deleteProjectRevenueEntry', { project: REVM.project, id }); showToast('🗑️ اتمسح'); await revmLoad_(); }
+  try { await apiPost('deleteProjectRevenueEntry', { project: REVM.project, id }); showToast('🗑️ اتمسح'); pjArchRefresh_(); await revmLoad_(); }
   catch (err) { showToast('خطأ: ' + (err.message || err), 'error'); revmRender_(); }
 }
 // ⚠️ إضافة 2026-10-10: تفاصيل "تكاليف تانية مسجلة" — بنود صفحة التكاليف اليدوية + التركيب + عمالة المنتجات القديمة
@@ -10000,7 +10001,13 @@ async function showProjectDetail(name, target){
  *  كومنت _allProjectFinancials في الباك إند لتفاصيل قاعدة الدمج.
  * ═══════════════════════════════════════════════════════════════════════ */
 let PJSTATE = { tab: 'active', active: [], archived: [] };
+// بعد تعديل إيراد مشروع مؤرشف: هات أرقام الأرشيف من جديد
+function pjArchRefresh_(){
+  PJSTATE.archLive = null;
+  if (PJSTATE.tab === 'archived' && document.querySelector('tr[data-pj]')) pjRenderTabBody();
+}
 async function renderProjectsPage(token){
+  if (typeof PJSTATE !== 'undefined') PJSTATE.archLive = null;
   const box = document.getElementById('content');
   box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
   try {
@@ -10064,7 +10071,9 @@ function pjRenderTabBody(){
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">الأرقام دي آخر حالة للمشروع وقت ما اتأرشف. نصيب الثابتة والعامة لسه محسوب في الشهور اللي اشتغل فيها. دوس على المشروع تشوف ساعاته شهر بشهر.</div>
       <div class="tbl-wrap"><table><thead><tr><th>المشروع</th><th>اتأرشف</th><th>الساعات</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون</th><th>ثابتة وعامة</th><th>إجمالي التكلفة</th><th>الإيرادات</th><th>صافي الربح</th><th>ملاحظات</th><th></th><th>راجعت</th></tr></thead>
       <tbody>${rows.map(r => {
-        const s = r.s, t = _pjSnapFull_(s) ? s : r.calc; // t = الأرقام المحفوظة، أو المحسوبة دلوقتي
+        const s = r.s; let t = _pjSnapFull_(s) ? s : r.calc; // t = الأرقام المحفوظة، أو المحسوبة دلوقتي
+        // الإيراد دايمًا الحالي (ممكن يتعدّل بعد الأرشفة) وصافي الربح بيتحسب عليه
+        if (t && r.lp && r.lp.rev > 0) t = Object.assign({}, t, { revenue: r.lp.rev, net: r.lp.rev - (Number(t.total) || 0) });
         const exp = t ? t.expenses : (s ? s.expenses : null), rev = t ? t.revenue : (s ? s.revenue : null);
         const net = t && t.net !== null && t.net !== undefined ? Number(t.net) : null;
         const rv = rev === null || rev === undefined ? null : Number(rev);
@@ -10087,7 +10096,7 @@ function pjRenderTabBody(){
       ${rows.some(r => !_pjSnapFull_(r.s)) ? `<div style="font-size:12px;color:var(--muted);margin-top:8px;">المشاريع اللي اتأرشفت من غير أرقام محفوظة، أرقامها محسوبة دلوقتي من ساعات الأرشيف والمصاريف الحالية.</div>` : ''}
     ` : `<div class="empty">مفيش مشاريع مؤرشفة</div>`;
     // الأرقام اللي ملهاش إجمالي محفوظ بنجيبها من السيرفر — طلب واحد لكل المشاريع
-    const missing = rows.filter(r => !_pjSnapFull_(r.s) && !(PJSTATE.archLive && r.name in PJSTATE.archLive)).map(r => r.name);
+    const missing = rows.filter(r => !(PJSTATE.archLive && r.name in PJSTATE.archLive)).map(r => r.name); // الإيراد الحالي لازم للكل
     if (missing.length && !PJSTATE.archLoading) {
       PJSTATE.archLoading = true; PJSTATE.archErr = '';
       apiGet('getArchivedSummaries').then(d => {
@@ -10360,13 +10369,13 @@ async function pjShowArchivedDetail(name){
     // المشاريع القديمة (من غير أرقام محفوظة): المصاريف والإيرادات من السيرفر لو لسه بيرجعها
     let live = null;
     const full = _pjSnapFull_(s);
-    if (!full) { try { live = ((await apiGet('getArchivedSummaries')).projects || {})[name] || null; } catch(e) {} }
+    try { live = ((await apiGet('getArchivedSummaries')).projects || {})[name] || null; } catch(e) {}
     const share = fx && fx.byProject[name] ? fx.byProject[name].total : (s ? s.share || 0 : 0);
     const hours = (s && s.hours) || Object.values(j.months || {}).reduce((t, v) => t + (Number(v) || 0), 0) || (live && live.hours) || 0;
     const labor = full ? Number(s.labor) || 0 : (live ? live.labor : 0);
     const expenses = s && s.expenses != null ? Number(s.expenses) || 0 : (live ? Number(live.exp) || 0 : 0);
     const debt = full ? Number(s.debt) || 0 : ((fx && fx.debtsByProject && fx.debtsByProject[name]) ? fx.debtsByProject[name].remaining : 0);
-    const revenue = s && s.revenue != null ? s.revenue : (live ? live.rev : null);
+    const revenue = live && live.rev > 0 ? live.rev : (s && s.revenue != null ? s.revenue : (live ? live.rev : null));
     const direct = labor + expenses + debt, total = direct + share;
     const fa = { labor, expenses, debt, share, direct, total, net: revenue === null || revenue === undefined ? null : revenue - total, pctOfCost: total ? share / total : 0 };
     const d = { financials: revenue === null || revenue === undefined ? null : { revenue }, laborHours: hours };
