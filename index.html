@@ -7751,6 +7751,9 @@ async function renderPayDeposits(token){
         .pd-item.done:not(.active){opacity:.7;}
         .pd-tag.green{background:rgba(46,125,50,.18);color:var(--green);}
         .pd-done-head{font-size:11.5px;font-weight:800;color:var(--green);margin:14px 2px 8px;border-top:2px dashed var(--border);padding-top:10px;}
+        .pd-item.seen,.pd-item.seen:hover,.pd-item.seen.active{background:rgba(184,150,90,.16);border-color:rgba(184,150,90,.6);}
+        .pd-tag.gold{background:rgba(184,150,90,.25);color:var(--gold-dim);}
+        .pd-done-head.seen{color:var(--gold-dim);}
         .pd-tag.red{background:rgba(198,40,40,.12);color:var(--red);}
         .pd-tag.gray{background:var(--cream);color:var(--muted);border:1px solid var(--border);}
         .pd-track{height:5px;border-radius:9px;background:var(--border);overflow:hidden;margin-top:7px;}
@@ -7875,19 +7878,21 @@ function pdDraw_(){
     .map(([t, v, c]) => `<div class="pd-stat"><span>${t}</span><b${c ? ` style="color:${c};"` : ''}>${fmt(v)} ج</b></div>`).join('');
   pdDrawList_(); pdDrawDetail_();
 }
-// سجل خلصان: خالص، وكل دفعاته مطابقة أو متعلّم عليها، ومفيش إيداع زيادة على مشروعه
-function pdDone_(rec){
-  if (!rec.rows.length || rec.total - pdSum_(rec.rows) > 0.01 || !rec.rows.every(r => r.state === 'match' || r.state === 'ok')) return false;
+// متراجع: كل دفعاته مطابقة أو متعلّم عليها، ومفيش إيداع زيادة على مشروعه
+function pdReviewed_(rec){
+  if (!rec.rows.length || !rec.rows.every(r => r.state === 'match' || r.state === 'ok')) return false;
   if (rec.rows.every(r => r.state === 'ok')) return true; // انت معلّم على الكل
   const pjs = new Set(rec.rows.map(r => pdKey_(pdEff_(rec, r))).filter(Boolean));
   return !PD.extra.some(m => pjs.has(pdKey_(m.project)));
 }
+// ترتيب القايمة: 0 محتاج مراجعة، 1 متراجع ولسه عليه باقي، 2 خلصان
+function pdRank_(rec){ return !pdReviewed_(rec) ? 0 : rec.total - pdSum_(rec.rows) > 0.01 ? 1 : 2; }
 function pdVisible_(){
   const q = PD.q.trim().toLowerCase();
   return PD.data.records.filter(r => (PD.filter === 'arch' ? r.archived : !r.archived)
       && (PD.filter !== 'diff' || r.miss) && (PD.filter !== 'none' || pdNoProject_(r))
       && (!q || (r.name + ' ' + r.project).toLowerCase().includes(q)))
-    .sort((a, b) => pdDone_(a) - pdDone_(b) || b.miss - a.miss);
+    .sort((a, b) => pdRank_(a) - pdRank_(b) || b.miss - a.miss);
 }
 function pdDrawList_(){
   const all = PD.data.records, act = all.filter(r => !r.archived);
@@ -7898,12 +7903,14 @@ function pdDrawList_(){
   document.querySelector('.pd-grid').style.gridTemplateColumns = extraOnly ? '1fr' : '';
   const list = extraOnly ? [] : pdVisible_();
   if (!extraOnly && !list.some(r => r.name === PD.sel)) PD.sel = list.length ? list[0].name : '';
-  const doneCount = list.filter(pdDone_).length;
+  const ranks = list.map(pdRank_);
+  const heads = { 1: '✔ متراجعين ولسه عليهم باقي', 2: '✔ خلصانين' };
   document.getElementById('pdList').innerHTML = list.map((r, n) => {
-    const done = pdDone_(r), head = done && n === list.length - doneCount ? `<div class="pd-done-head">✔ خلصانين (${doneCount})</div>` : '';
+    const rank = ranks[n], done = rank === 2, seen = rank === 1;
+    const head = rank && rank !== ranks[n - 1] ? `<div class="pd-done-head ${seen ? 'seen' : ''}">${heads[rank]} (${ranks.filter(x => x === rank).length})</div>` : '';
     const paid = pdSum_(r.rows), pct = r.total > 0 ? Math.min(100, paid / r.total * 100) : 0, rest = r.total - paid;
-    const tag = done ? '<span class="pd-tag green">✔ تمام</span>' : r.miss ? `<span class="pd-tag red">${r.miss} فرق</span>` : (pdNoProject_(r) ? '<span class="pd-tag gray">من غير مشروع</span>' : '');
-    return head + `<button type="button" class="pd-item ${done ? 'done' : ''} ${r.name === PD.sel ? 'active' : ''}" onclick="PD.sel=PD.data.records[${all.indexOf(r)}].name;pdDrawList_();pdDrawDetail_()">
+    const tag = done ? '<span class="pd-tag green">✔ تمام</span>' : seen ? '<span class="pd-tag gold">✔ متراجع</span>' : r.miss ? `<span class="pd-tag red">${r.miss} فرق</span>` : (pdNoProject_(r) ? '<span class="pd-tag gray">من غير مشروع</span>' : '');
+    return head + `<button type="button" class="pd-item ${done ? 'done' : seen ? 'seen' : ''} ${r.name === PD.sel ? 'active' : ''}" onclick="PD.sel=PD.data.records[${all.indexOf(r)}].name;pdDrawList_();pdDrawDetail_()">
       <div class="pd-row"><b>${qEsc(r.name)}</b>${tag}</div>
       <div class="pd-track"><i style="width:${pct}%"></i></div>
       <div class="pd-row pd-sub"><span>${fmt(paid)} من ${fmt(r.total)}</span><span>${rest > 0.01 ? 'باقي ' + fmt(rest) : '✔ خالص'}</span></div></button>`;
