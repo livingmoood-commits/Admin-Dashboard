@@ -9314,13 +9314,14 @@ async function renderProjectsPage(token){
   const box = document.getElementById('content');
   box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
   try {
-    const [{ projects: active }, { projects: archivedNames }, fx] = await Promise.all([
-      apiGet('listProjectsSummary'), apiGet('listArchivedProjects'), fxLoadModel().catch(() => null)
+    const [{ projects: active }, { projects: archivedNames }, fx, rv] = await Promise.all([
+      apiGet('listProjectsSummary'), apiGet('listArchivedProjects'), fxLoadModel().catch(() => null),
+      apiGet('getProjectReviews').catch(() => ({ reviews: {} }))
     ]);
     if (isStaleNav(token)) return;
     // السيرفر بيكاش ملخص المشاريع لحد 10 دقايق، فمشروع لسه متأرشف ممكن يفضل ظاهر في النشطة بساعات صفر — بنشيله من هنا
     const archSet = new Set((archivedNames || []).map(n => String(n).trim()));
-    PJSTATE.active = (active || []).filter(p => !archSet.has(String(p.project).trim())); PJSTATE.archived = archivedNames; PJSTATE.fx = fx;
+    PJSTATE.active = (active || []).filter(p => !archSet.has(String(p.project).trim())); PJSTATE.archived = archivedNames; PJSTATE.fx = fx; PJSTATE.reviews = (rv && rv.reviews) || {};
     pjRenderPage();
   } catch(err){ showError(err); }
 }
@@ -9401,13 +9402,14 @@ function pjRenderTabBody(){
   body.innerHTML = PJSTATE.active.length ? `
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">إجمالي التكلفة = عمالة المشروع + مصاريف المشروع + ديون المشروع (الباقي) + نصيبه من الثابتة والعامة (موزعة شهريًا بنسبة ساعات الشغل). دوس على أي رقم تشوف تفاصيله، أو على اسم المشروع للتفاصيل كلها.</div>
     <div class="tbl-wrap"><table><thead><tr>
-      <th>المشروع</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون المشروع</th><th>ثابتة وعامة (نصيب)</th><th>إجمالي التكلفة</th>
+      <th>راجعت</th><th>المشروع</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون المشروع</th><th>ثابتة وعامة (نصيب)</th><th>إجمالي التكلفة</th>
       <th>الإيرادات</th><th>صافي الربح</th><th></th>
     </tr></thead>
     <tbody>${rowsData.map(r => {
       const p = r.p, pj = qEscJs(p.project);
       return `
-      <tr data-pj="${qEsc(p.project)}">
+      <tr data-pj="${qEsc(p.project)}" class="pj-rv ${pjReviewClass_(r)}">
+        <td><input type="checkbox" aria-label="تمت المراجعة" style="width:18px;height:18px;" ${(PJSTATE.reviews || {})[String(p.project).trim()] ? 'checked' : ''} onchange="pjToggleReview_('${pj}', this)"></td>
         <td class="row-clickable" onclick="showProjectDetailModal('${pj}')"><b>${qEsc(p.project)}</b></td>
         <td class="row-clickable" title="تفاصيل العمالة" onclick="showProjectLaborModal_('${pj}')">${fmt(r.labor)} ج<div style="font-size:11px;color:var(--muted);">${fmt(r.hours)} س</div></td>
         <td class="row-clickable" title="تفاصيل المصاريف" onclick="showProjectExpensesModal_('${pj}')">${fmt(r.exp)} ج</td>
@@ -9424,13 +9426,37 @@ function pjRenderTabBody(){
       </tr>`;
     }).join('')}</tbody>
     <tfoot><tr class="tbl-totals-row">
-      <td><b>الإجمالي</b></td><td><b>${fmt(sumOf('labor'))} ج</b></td><td><b>${fmt(sumOf('exp'))} ج</b></td><td><b>${fmt(sumOf('debt'))} ج</b></td>
+      <td></td><td><b>الإجمالي</b></td><td><b>${fmt(sumOf('labor'))} ج</b></td><td><b>${fmt(sumOf('exp'))} ج</b></td><td><b>${fmt(sumOf('debt'))} ج</b></td>
       <td><b>${fmt(sumOf('share'))} ج</b></td><td><b>${fmt(sumOf('total'))} ج</b></td>
       <td><b>${fmt(rowsData.reduce((t, r) => t + (r.rev || 0), 0))} ج</b></td>
       <td><b>${fmt(rowsData.reduce((t, r) => t + (r.net === null ? 0 : r.net), 0))} ج</b></td><td></td>
     </tr></tfoot></table></div>
+    <div style="width:max-content;margin-right:auto;margin-top:10px;font-size:12px;line-height:2;">${[['#d9a520','لسه متراجعش'],['#f7c1c1','متراجع: خسران'],['#b5d4f4','متراجع: التكلفة عدّت 80% من الإيراد'],['#c0dd97','متراجع: تمام']].map(l => `<div><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${l[0]};margin-left:6px;"></i>${l[1]}</div>`).join('')}</div>
   ` : `<div class="empty">مفيش مشاريع نشطة — دوس "+ مشروع جديد"</div>`;
 }
+// 2026-12-28: لون الصف حسب المراجعة والربح
+function pjReviewClass_(r){
+  if (!(PJSTATE.reviews || {})[String(r.p.project).trim()] || r.rev === null || r.net === null) return 'rv-y';
+  if (r.net < 0) return 'rv-r';
+  return r.net < r.rev * 0.2 ? 'rv-b' : 'rv-g';
+}
+async function pjToggleReview_(name, box){
+  const key = String(name).trim(), on = box.checked;
+  box.disabled = true;
+  try {
+    const res = await apiPost('setReviewFlag', { name: key, on });
+    if (res && res.error) throw new Error(res.error);
+    PJSTATE.reviews = PJSTATE.reviews || {};
+    if (on) PJSTATE.reviews[key] = true; else delete PJSTATE.reviews[key];
+    pjRenderTabBody();
+  } catch (err) { box.checked = !on; box.disabled = false; showToast('العلامة متحفظتش: ' + (err.message || err), 'error'); }
+}
+(function(){
+  const st = document.createElement('style');
+  st.textContent = [['y','#d9a520','#2b1d00'],['r','#f7c1c1','#501313'],['b','#b5d4f4','#042c53'],['g','#c0dd97','#173404']]
+    .map(c => `tr.pj-rv.rv-${c[0]} td{background:${c[1]} !important;} tr.pj-rv.rv-${c[0]} td:not(:last-child), tr.pj-rv.rv-${c[0]} td:not(:last-child) *{color:${c[2]} !important;} tr.pj-rv.rv-${c[0]} td:last-child .btn-outline{background:#fff;color:#222;}`).join('');
+  document.head.appendChild(st);
+})();
 function pjOpenCreateModal2(){
   openCardModal(`
     <h3 style="margin-bottom:14px;">+ مشروع جديد</h3>
