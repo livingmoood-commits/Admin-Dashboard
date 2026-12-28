@@ -1377,6 +1377,7 @@
   .lm-sel-list{ overflow-y:auto; overscroll-behavior:contain; }
   .lm-sel-opt{ padding:8px 12px; border-radius:7px; font-size:13.5px; color:var(--dark); cursor:pointer; white-space:nowrap;
     overflow:hidden; text-overflow:ellipsis; transition:background .12s; }
+  .lm-sel-pop.wrap .lm-sel-opt{ white-space:normal; overflow-wrap:anywhere; line-height:1.6; }
   .lm-sel-opt.active{ background:var(--cream); }
   .lm-sel-opt.selected{ background:var(--gold); color:var(--dark); font-weight:800; }
   .lm-sel-opt.disabled{ color:#b7ac9a; cursor:default; background:none; }
@@ -7889,7 +7890,8 @@ async function renderPayDeposits(token){
         tr.pd-miss td{background:rgba(198,40,40,.18) !important;}
         tr.pd-ok td{background:rgba(46,125,50,.18) !important;}
         .pd-mark{display:flex;gap:6px;align-items:center;justify-content:center;} .pd-mark input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);cursor:pointer;flex:none;}
-        .pd-mark select.pd-cell,.pd-mark input.pd-cell{width:120px;}
+        .pd-mark{flex-wrap:wrap;} .pd-mark select.pd-cell,.pd-mark input.pd-cell{width:170px;}
+        .pd-note-txt{flex-basis:100%;max-width:240px;margin:0 auto;font-size:12px;font-weight:700;line-height:1.6;white-space:normal;overflow-wrap:anywhere;text-align:center;}
         tr.pd-extra td{background:rgba(230,160,0,.16) !important;}
         @media (max-width:900px){ .pd-grid{grid-template-columns:1fr;} .pd-side{position:static;} .pd-list{max-height:300px;} .pd-stats{grid-template-columns:1fr 1fr;} .pd-stat:nth-child(odd){border:none;} .pd-nums b{font-size:15px;} }
       </style>
@@ -8179,7 +8181,7 @@ function pdMarkCell_(i, k, r){
   if (r.dep && Math.abs(r.dep.amount - r.amount) >= 0.01) opts.push('فرق ' + fmt(Math.abs(r.amount - r.dep.amount)) + ' ج');
   if (note && !opts.includes(note)) opts.push(note);
   return `<div class="pd-mark"><input type="checkbox" aria-label="تمام" ${on ? 'checked' : ''} onchange="pdMark_(${i},${k},this.checked)">
-    <select class="pd-cell" aria-label="ملاحظة" onchange="pdNote_(${i},${k},this)"><option value="">— ملاحظة —</option>${opts.map(o => `<option value="${qEsc(o)}" ${o === note ? 'selected' : ''}>${qEsc(o)}</option>`).join('')}<option value="__w">✏️ اكتب...</option></select></div>`;
+    <select class="pd-cell pd-note" aria-label="ملاحظة" onchange="pdNote_(${i},${k},this)"><option value="">— ملاحظة —</option>${opts.map(o => `<option value="${qEsc(o)}" ${o === note ? 'selected' : ''}>${qEsc(o)}</option>`).join('')}<option value="__w">✏️ اكتب...</option></select>${note ? `<div class="pd-note-txt">${qEsc(note)}</div>` : ''}</div>`;
 }
 function pdNote_(i, k, el){
   if (el.value !== '__w') return pdMark_(i, k, el.value ? true : PD.data.records[i].rows[k].state === 'ok', el.value);
@@ -19675,7 +19677,7 @@ async function matHistDoDelete(usageId){
   function position(){
     if (!pop || !cur) return;
     const r = cur.getBoundingClientRect(), vh = innerHeight, vw = innerWidth;
-    const w = Math.min(Math.max(r.width, 160), vw - 16);
+    const w = Math.min(Math.max(r.width, cur.classList.contains('pd-note') ? 300 : 160), vw - 16);
     pop.style.width = w + 'px';
     pop.style.left = Math.max(8, Math.min(r.right - w, vw - w - 8)) + 'px'; // RTL: محاذاة على يمين الخانة
     const below = vh - r.bottom - 10, above = r.top - 10;
@@ -19690,7 +19692,7 @@ async function matHistDoDelete(usageId){
     close();
     cur = s; s.classList.add('lm-sel-open');
     pop = document.createElement('div');
-    pop.className = 'lm-sel-pop';
+    pop.className = 'lm-sel-pop' + (s.classList.contains('pd-note') ? ' wrap' : '');
     let search = null;
     if (s.options.length > 10) {
       search = document.createElement('input');
