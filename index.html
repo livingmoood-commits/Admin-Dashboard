@@ -7825,6 +7825,9 @@ function pdEff_(rec, r){ return String(r.project || rec.project || '').trim(); }
 function pdNoProject_(rec){ return rec.rows.length ? rec.rows.some(r => !pdEff_(rec, r)) : !rec.project; }
 // اسم المشروع للمقارنة: من غير فرق بين حروف كبيرة وصغيرة (El sa7el = El Sa7el)
 function pdKey_(p){ return String(p || '').trim().toLowerCase(); }
+// أقصى فرق أيام بين الدفعة والإيداع عشان يتربطوا لوحدهم (أبعد من كده: اختار الإيداع بإيدك)
+const PD_MAX_DAYS = 7;
+function pdDays_(m, r){ return Math.round(Math.abs(Date.parse(m.date) - Date.parse(pdISO_(r.date))) / 86400000); }
 // كل دفعة بتتقابل مع إيداع واحد بنفس المبلغ في نفس المشروع (الأولوية لنفس التاريخ)
 function pdMatch_(d){
   const free = d.deposits.map(m => ({ ...m, used: false })), ok = new Set(d.ok);
@@ -7842,12 +7845,12 @@ function pdMatch_(d){
     r.manual = !!m;
     if (m) { m.used = true; r.dep = m; }
   }));
-  [true, false].forEach(sameDay => d.records.forEach(rec => rec.rows.forEach(r => {
-    const pj = pdEff_(rec, r);
-    if (r.dep || !pj) return;
-    const m = free.find(x => !x.used && pdKey_(x.project) === pdKey_(pj) && Math.abs(x.amount - r.amount) < 0.01 && (!sameDay || x.date === pdISO_(r.date)));
-    if (m) { m.used = true; r.dep = m; }
-  })));
+  const same = [];
+  d.records.forEach(rec => rec.rows.forEach(r => {
+    const pj = pdKey_(pdEff_(rec, r));
+    if (!r.dep && pj) free.forEach(m => { if (!m.used && pdKey_(m.project) === pj && Math.abs(m.amount - r.amount) < 0.01 && pdDays_(m, r) <= PD_MAX_DAYS) same.push({ r, m, days: pdDays_(m, r) }); });
+  }));
+  same.sort((a, b) => a.days - b.days).forEach(x => { if (!x.r.dep && !x.m.used) { x.m.used = true; x.r.dep = x.m; } });
   // نفس المشروع ونفس التاريخ والمبلغ مختلف: يتربطوا ويظهر الفرق (الأقرب في المبلغ الأول)
   const near = [];
   d.records.forEach(rec => rec.rows.forEach(r => {
@@ -7969,7 +7972,7 @@ function pdDrawDetail_(){
         <td>${qEsc(pdDay_(r.date))}</td><td>${qEsc(r.name)}${r.method ? sub(r.method) : ''}</td><td style="white-space:nowrap;"><input class="pd-amt" inputmode="decimal" aria-label="مبلغ الدفعة" title="دوس وعدّل، وبعدين Enter" value="${fmt(r.amount)}" onkeydown="if(event.key==='Enter')this.blur()" onchange="pdSetAmount_(${i},${k},this)"> <b>ج</b></td>
         <td>${pdPair_(r.project, `pdSetPay_(${i},${k},this.value)`, { label: 'مشروع الدفعة', column: true, empty: rec.project ? 'زي السجل (' + rec.project + ')' : '' })}</td>
         ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}` : ''}${pdLinkBtns_(i, k, r)}</td>
-        <td>${r.state === 'diff' ? `<b style="color:var(--red);">⚠️ فيه مشكلة: الإيداع ${r.dep.amount < r.amount ? 'أقل' : 'أكتر'} بـ ${fmt(Math.abs(r.amount - r.dep.amount))} ج</b>` : tag[r.state]}</td>` : ''}
+        <td>${r.state === 'diff' ? `<b style="color:var(--red);">⚠️ فيه مشكلة: الإيداع ${r.dep.amount < r.amount ? 'أقل' : 'أكتر'} بـ ${fmt(Math.abs(r.amount - r.dep.amount))} ج</b>` : tag[r.state]}${r.state === 'match' && pdDays_(r.dep, r) ? sub('التاريخ مختلف ' + pdDays_(r.dep, r) + ' يوم') : ''}</td>` : ''}
         <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k},this)">حذف</button></td>
         <td>${pdMarkCell_(i, k, r)}</td></tr>`).join('')}
       ${extra.map(m => `<tr class="pd-extra"><td>—</td><td>مفيش دفعة مقابلة</td><td>—</td><td>${pdDepSelect_(m)}</td><td class="pd-sep">${qEsc(pdDay_(m.date))}</td><td><b>${fmt(m.amount)} ج</b>${sub(m.desc)}</td><td>إيداع زيادة</td><td></td><td></td></tr>`).join('')}
@@ -8072,7 +8075,7 @@ function pdPreview_(i, project){
   const rows = rec.rows.filter(r => !r.project || pdKey_(r.project) === pdKey_(project));
   [true, false].forEach(sameDay => rows.forEach(r => {
     if (match.has(r)) return;
-    const m = free.find(x => !used.has(x) && Math.abs(x.amount - r.amount) < 0.01 && (!sameDay || x.date === pdISO_(r.date)));
+    const m = free.find(x => !used.has(x) && Math.abs(x.amount - r.amount) < 0.01 && (sameDay ? x.date === pdISO_(r.date) : pdDays_(x, r) <= PD_MAX_DAYS));
     if (m) { used.add(m); match.set(r, m); }
   }));
   rows.forEach(r => {
