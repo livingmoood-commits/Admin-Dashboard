@@ -9447,25 +9447,26 @@ function pjRenderTabBody(){
 // 2026-12-28: ملاحظات لكل مشروع
 function pjNoteCell_(name){
   const note = (PJSTATE.notes || {})[String(name).trim()] || '';
-  return `<td class="row-clickable" title="${qEsc(note || 'اكتب ملاحظة')}" onclick="pjOpenNote_('${qEscJs(name)}')" style="max-width:180px;white-space:pre-line;text-align:right;font-size:12px;">${note ? qEsc(note.length > 60 ? note.slice(0, 60) + '…' : note) : '📝'}</td>`;
+  return `<td style="min-width:220px;"><textarea class="pj-note" rows="2" maxlength="1500" aria-label="ملاحظات ${qEsc(name)}" placeholder="✏️ اكتب ملاحظة..." onchange="pjSaveNote_('${qEscJs(name)}', this)">${qEsc(note)}</textarea></td>`;
 }
-function pjOpenNote_(name){
-  openCardModal(`<div class="cd-head"><h3>ملاحظات ${qEsc(name)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
-    <textarea id="pj-note" rows="6" maxlength="1500" style="width:100%;box-sizing:border-box;">${qEsc((PJSTATE.notes || {})[String(name).trim()] || '')}</textarea>
-    <div class="msg" id="pj-note-msg"></div>
-    <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button type="button" class="btn btn-primary" id="pj-note-save" onclick="pjSaveNote_('${qEscJs(name)}')">حفظ</button></div>`);
-}
-async function pjSaveNote_(name){
-  const key = String(name).trim(), note = document.getElementById('pj-note').value.trim();
-  const btn = document.getElementById('pj-note-save'), msg = document.getElementById('pj-note-msg');
-  btn.disabled = true;
+async function pjSaveNote_(name, box){
+  const key = String(name).trim(), note = box.value.trim();
+  PJSTATE.notes = PJSTATE.notes || {}; PJSTATE.notes[key] = note;
+  box.classList.remove('saved', 'failed');
   try {
     const res = await apiPost('setReviewNote', { name: key, note });
     if (!res || res.error) throw new Error((res && res.error) || 'مفيش رد');
-    PJSTATE.notes = PJSTATE.notes || {}; PJSTATE.notes[key] = note;
-    closeCardModal(); pjRenderTabBody();
-  } catch (err) { btn.disabled = false; msg.className = 'msg err'; msg.textContent = 'متحفظتش: ' + (err.message || err); }
+    box.classList.add('saved'); setTimeout(() => box.classList.remove('saved'), 1500);
+  } catch (err) { box.classList.add('failed'); showToast('الملاحظة متحفظتش: ' + (err.message || err), 'error'); }
 }
+(function(){
+  const st = document.createElement('style');
+  st.textContent = `#content tr.pj-rv td textarea.pj-note{width:100%;box-sizing:border-box;min-height:44px;resize:vertical;padding:7px 10px;font:inherit;font-size:13px;line-height:1.5;text-align:right;color:#222 !important;background:#fff !important;border:1.5px solid #b9ad98;border-radius:8px;transition:border-color .2s, box-shadow .2s;}
+  #content tr.pj-rv td textarea.pj-note:focus{outline:none;border-color:#9a7b3c;box-shadow:0 0 0 3px rgba(201,162,74,.35);}
+  #content tr.pj-rv td textarea.pj-note.saved{border-color:#1e7e34;box-shadow:0 0 0 3px rgba(30,126,52,.3);}
+  #content tr.pj-rv td textarea.pj-note.failed{border-color:#c62828;box-shadow:0 0 0 3px rgba(198,40,40,.3);}`;
+  document.head.appendChild(st);
+})();
 function pjLegend_(){
   return `<div style="width:max-content;margin-right:auto;margin-top:10px;font-size:12px;line-height:2;">${[['#c9a24a','لسه متراجعش'],['#c62828','متراجع: خسران'],['#1565c0','متراجع: التكلفة عدّت 80% من الإيراد'],['#1e7e34','متراجع: تمام'],['#8d8d8d','متراجع: من غير أرقام']].map(l => `<div><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${l[0]};margin-left:6px;"></i>${l[1]}</div>`).join('')}</div>`;
 }
