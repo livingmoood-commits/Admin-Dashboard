@@ -7891,6 +7891,7 @@ async function renderPayDeposits(token){
         tr.pd-ok td{background:rgba(46,125,50,.18) !important;}
         .pd-mark{display:flex;gap:6px;align-items:center;justify-content:center;} .pd-mark input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);cursor:pointer;flex:none;}
         .pd-mark{flex-wrap:wrap;} .pd-mark select.pd-cell,.pd-mark input.pd-cell{width:170px;}
+        .pd-note-edit{flex-basis:100%;max-width:260px;margin:0 auto;box-sizing:border-box;padding:8px 10px;font-family:inherit;font-size:13px;font-weight:700;line-height:1.7;text-align:right;color:var(--dark);background:#fff;border:1.5px solid var(--gold);border-radius:10px;outline:none;resize:none;overflow:hidden;box-shadow:0 0 0 3px rgba(184,151,90,.18);}
         .pd-note-txt{flex-basis:100%;max-width:240px;margin:0 auto;font-size:12px;font-weight:700;line-height:1.6;white-space:normal;overflow-wrap:anywhere;text-align:center;}
         tr.pd-extra td{background:rgba(230,160,0,.16) !important;}
         @media (max-width:900px){ .pd-grid{grid-template-columns:1fr;} .pd-side{position:static;} .pd-list{max-height:300px;} .pd-stats{grid-template-columns:1fr 1fr;} .pd-stat:nth-child(odd){border:none;} .pd-nums b{font-size:15px;} }
@@ -8185,11 +8186,14 @@ function pdMarkCell_(i, k, r){
 }
 function pdNote_(i, k, el){
   if (el.value !== '__w') return pdMark_(i, k, el.value ? true : PD.data.records[i].rows[k].state === 'ok', el.value);
-  const inp = document.createElement('input');
-  inp.className = 'pd-cell'; inp.placeholder = 'اكتب ودوس Enter'; inp.value = (PD.data.notes || {})[PD.data.records[i].rows[k].key] || '';
-  inp.onkeydown = e => { if (e.key === 'Enter') inp.blur(); };
+  const inp = document.createElement('textarea');
+  inp.className = 'pd-note-edit'; inp.rows = 3; inp.dir = 'rtl'; inp.maxLength = 200; inp.placeholder = 'اكتب ودوس Enter'; inp.value = (PD.data.notes || {})[PD.data.records[i].rows[k].key] || '';
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
+  const grow = () => { inp.style.height = 'auto'; inp.style.height = (inp.scrollHeight + 4) + 'px'; };
+  inp.oninput = grow;
+  const old = el.parentElement.querySelector('.pd-note-txt'); if (old) old.remove(); // عشان الملاحظة متظهرش مرتين
   inp.onblur = () => { const v = inp.value.trim(); if (v) pdMark_(i, k, true, v); else pdDrawDetail_(); };
-  el.replaceWith(inp); inp.focus();
+  el.parentElement.appendChild(inp); el.remove(); grow(); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
 }
 function pdMark_(i, k, on, note){
   const d = PD.data, key = d.records[i].rows[k].key;
