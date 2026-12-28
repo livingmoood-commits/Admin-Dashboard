@@ -7869,8 +7869,9 @@ function pdDraw_(){
   PD.extra = pdMatch_(d);
   const payments = pdSum_(d.records.flatMap(r => r.rows)), deposits = pdSum_(d.deposits);
   const left = d.records.reduce((t, r) => t + Math.max(0, r.total - pdSum_(r.rows)), 0);
-  const diff = payments - deposits;
-  document.getElementById('pdCards').innerHTML = [['إجمالي الدفعات', payments, ''], ['إجمالي الإيداعات', deposits, 'var(--green)'], ['فرق الدفعات عن الإيداعات', diff, Math.abs(diff) < 0.01 ? 'var(--green)' : 'var(--red)'], ['الباقي لينا برا', left, 'var(--red)']]
+  const covered = pdCovered_(d.records.flatMap(r => r.rows));
+  const diff = payments - deposits - covered;
+  document.getElementById('pdCards').innerHTML = [['إجمالي الدفعات', payments, ''], ['إجمالي الإيداعات', deposits, 'var(--green)'], [covered ? 'فرق الدفعات عن الإيداعات (بعد ' + fmt(covered) + ' متعلّم تمام)' : 'فرق الدفعات عن الإيداعات', diff, Math.abs(diff) < 0.01 ? 'var(--green)' : 'var(--red)'], ['الباقي لينا برا', left, 'var(--red)']]
     .map(([t, v, c]) => `<div class="pd-stat"><span>${t}</span><b${c ? ` style="color:${c};"` : ''}>${fmt(v)} ج</b></div>`).join('');
   pdDrawList_(); pdDrawDetail_();
 }
@@ -7999,11 +8000,13 @@ async function pdSetTotal_(i, el){
   el.disabled = true;
   await pdAct_('setPayTotal', { customer: rec.name, total });
 }
+// الفلوس اللي علّمت عليها "تمام" ومالهاش إيداع (أو إيداعها أقل/أكتر): بتتحسب كأنها اتدفعت
+function pdCovered_(rows){ return rows.reduce((t, r) => t + (r.state === 'ok' ? r.amount - (r.dep ? r.dep.amount : 0) : 0), 0); }
 // صف الإجمالي: دفعات الناحية دي وإيداعات الناحية التانية (المقابلة + الزيادة)
 function pdTotals_(rec, extra, paid, linked){
-  const dep = pdSum_(rec.rows.filter(r => r.dep).map(r => r.dep).concat(extra)), diff = paid - dep;
+  const covered = pdCovered_(rec.rows), dep = pdSum_(rec.rows.filter(r => r.dep).map(r => r.dep).concat(extra)) + covered, diff = paid - dep;
   const same = Math.abs(diff) < 0.01;
-  return `<tfoot><tr style="background:var(--cream);font-weight:800;font-size:14px;"><td colspan="2">الإجمالي</td><td><b>${fmt(paid)} ج</b></td><td></td>${linked ? `<td class="pd-sep">الإجمالي</td><td><b>${fmt(dep)} ج</b></td><td style="color:${same ? 'var(--green)' : 'var(--red)'};">${same ? '✔ مطابق' : '⚠️ الفرق ' + fmt(Math.abs(diff)) + ' ج'}</td>` : ''}<td></td><td></td></tr></tfoot>`;
+  return `<tfoot><tr style="background:var(--cream);font-weight:800;font-size:14px;"><td colspan="2">الإجمالي</td><td><b>${fmt(paid)} ج</b></td><td></td>${linked ? `<td class="pd-sep">الإجمالي</td><td><b>${fmt(dep)} ج</b>${covered ? `<div style="font-size:11px;color:var(--muted);">منهم ${fmt(covered)} متعلّم تمام</div>` : ''}</td><td style="color:${same ? 'var(--green)' : 'var(--red)'};">${same ? '✔ مطابق' : '⚠️ الفرق ' + fmt(Math.abs(diff)) + ' ج'}</td>` : ''}<td></td><td></td></tr></tfoot>`;
 }
 // علامة "تمام" + الملاحظة
 function pdMarkCell_(i, k, r){
