@@ -7768,6 +7768,9 @@ async function renderPayDeposits(token){
         .pd-pair{display:flex;gap:6px;justify-content:center;} .pd-pair > *{flex:1;min-width:140px;max-width:220px;} .pd-pair.col{flex-direction:column;align-items:center;} .pd-pair.col > *{flex:none;width:170px;}
         #cardDetailBody .pd-pair > *{max-width:none;min-width:0;}
         tr.pd-miss td{background:rgba(198,40,40,.12);}
+        tr.pd-ok td{background:rgba(46,125,50,.16);}
+        .pd-mark{display:flex;gap:6px;align-items:center;justify-content:center;} .pd-mark input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);cursor:pointer;flex:none;}
+        .pd-mark select.pd-cell,.pd-mark input.pd-cell{width:120px;}
         tr.pd-extra td{background:rgba(230,160,0,.12);}
         @media (max-width:900px){ .pd-grid{grid-template-columns:1fr;} .pd-side{position:static;} .pd-list{max-height:300px;} .pd-stats{grid-template-columns:1fr 1fr;} .pd-stat:nth-child(odd){border:none;} .pd-nums b{font-size:15px;} }
       </style>
@@ -7843,7 +7846,7 @@ function pdMatch_(d){
   }));
   near.sort((a, b) => a.gap - b.gap).forEach(x => { if (!x.r.dep && !x.m.used) { x.m.used = true; x.r.dep = x.m; } });
   d.records.forEach(rec => {
-    rec.rows.forEach(r => r.state = !pdEff_(rec, r) ? 'none' : r.dep && Math.abs(r.dep.amount - r.amount) < 0.01 ? 'match' : ok.has(r.key) ? 'ok' : r.dep ? 'diff' : 'miss');
+    rec.rows.forEach(r => r.state = ok.has(r.key) ? 'ok' : !pdEff_(rec, r) ? 'none' : r.dep && Math.abs(r.dep.amount - r.amount) < 0.01 ? 'match' : r.dep ? 'diff' : 'miss');
     rec.miss = rec.rows.filter(r => r.state === 'miss' || r.state === 'diff').length;
   });
   return free.filter(x => !x.used);
@@ -7942,15 +7945,16 @@ function pdDrawDetail_(){
       ${guess ? `<button class="btn btn-sm btn-outline" onclick="pdPreview_(${i},pdSuggest_(PD.data.records[${i}]))">مقترح: ${qEsc(guess)} — راجع</button>` : ''}
     </div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th></tr></thead>
-      <tbody>${rec.rows.map((r, k) => `<tr class="${r.state === 'miss' || r.state === 'diff' ? 'pd-miss' : ''}">
+      <thead><tr><th>تمام / ملاحظة</th><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th></tr></thead>
+      <tbody>${rec.rows.map((r, k) => `<tr class="${r.state === 'ok' ? 'pd-ok' : r.state === 'miss' || r.state === 'diff' ? 'pd-miss' : ''}">
+        <td>${pdMarkCell_(i, k, r)}</td>
         <td>${qEsc(pdDay_(r.date))}</td><td>${qEsc(r.name)}${r.method ? sub(r.method) : ''}</td><td style="white-space:nowrap;"><input class="pd-amt" inputmode="decimal" aria-label="مبلغ الدفعة" title="دوس وعدّل، وبعدين Enter" value="${fmt(r.amount)}" onkeydown="if(event.key==='Enter')this.blur()" onchange="pdSetAmount_(${i},${k},this)"> <b>ج</b></td>
         <td>${pdPair_(r.project, `pdSetPay_(${i},${k},this.value)`, { label: 'مشروع الدفعة', column: true, empty: rec.project ? 'زي السجل (' + rec.project + ')' : '' })}</td>
         ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}` : '—'}</td>
-        <td>${r.state === 'diff' ? `<b style="color:var(--red);">⚠️ فيه مشكلة: الإيداع ${r.dep.amount < r.amount ? 'أقل' : 'أكتر'} بـ ${fmt(Math.abs(r.amount - r.dep.amount))} ج</b>` : tag[r.state]}${r.state === 'miss' || r.state === 'diff' ? `<br><button class="btn btn-sm btn-outline" onclick="pdAct_('setPayFlag',{key:PD.data.records[${i}].rows[${k}].key,on:true})">تمت المراجعة</button>` : ''}</td>` : ''}
+        <td>${r.state === 'diff' ? `<b style="color:var(--red);">⚠️ فيه مشكلة: الإيداع ${r.dep.amount < r.amount ? 'أقل' : 'أكتر'} بـ ${fmt(Math.abs(r.amount - r.dep.amount))} ج</b>` : tag[r.state]}</td>` : ''}
         <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k})">حذف</button></td></tr>`).join('')}
-      ${extra.map(m => `<tr class="pd-extra"><td>—</td><td>مفيش دفعة مقابلة</td><td>—</td><td>${pdDepSelect_(m)}</td><td class="pd-sep">${qEsc(pdDay_(m.date))}</td><td><b>${fmt(m.amount)} ج</b>${sub(m.desc)}</td><td>إيداع زيادة</td><td></td></tr>`).join('')}
-      ${rec.rows.length || extra.length ? '' : `<tr><td colspan="${linked ? 8 : 5}">مفيش دفعات لسه</td></tr>`}</tbody>${rec.rows.length || extra.length ? pdTotals_(rec, extra, paid, linked) : ''}</table></div>`;
+      ${extra.map(m => `<tr class="pd-extra"><td></td><td>—</td><td>مفيش دفعة مقابلة</td><td>—</td><td>${pdDepSelect_(m)}</td><td class="pd-sep">${qEsc(pdDay_(m.date))}</td><td><b>${fmt(m.amount)} ج</b>${sub(m.desc)}</td><td>إيداع زيادة</td><td></td></tr>`).join('')}
+      ${rec.rows.length || extra.length ? '' : `<tr><td colspan="${linked ? 9 : 6}">مفيش دفعات لسه</td></tr>`}</tbody>${rec.rows.length || extra.length ? pdTotals_(rec, extra, paid, linked) : ''}</table></div>`;
   if (scroll) { const t = box.querySelector('.tbl-wrap-scroll'); if (t) t.scrollTop = scroll; }
 }
 // قراءة رقم مكتوب بفواصل أو بأرقام عربي
@@ -7977,7 +7981,33 @@ async function pdSetTotal_(i, el){
 function pdTotals_(rec, extra, paid, linked){
   const dep = pdSum_(rec.rows.filter(r => r.dep).map(r => r.dep).concat(extra)), diff = paid - dep;
   const same = Math.abs(diff) < 0.01;
-  return `<tfoot><tr style="background:var(--cream);font-weight:800;font-size:14px;"><td colspan="2">الإجمالي</td><td><b>${fmt(paid)} ج</b></td><td></td>${linked ? `<td class="pd-sep">الإجمالي</td><td><b>${fmt(dep)} ج</b></td><td style="color:${same ? 'var(--green)' : 'var(--red)'};">${same ? '✔ مطابق' : '⚠️ الفرق ' + fmt(Math.abs(diff)) + ' ج'}</td>` : ''}<td></td></tr></tfoot>`;
+  return `<tfoot><tr style="background:var(--cream);font-weight:800;font-size:14px;"><td></td><td colspan="2">الإجمالي</td><td><b>${fmt(paid)} ج</b></td><td></td>${linked ? `<td class="pd-sep">الإجمالي</td><td><b>${fmt(dep)} ج</b></td><td style="color:${same ? 'var(--green)' : 'var(--red)'};">${same ? '✔ مطابق' : '⚠️ الفرق ' + fmt(Math.abs(diff)) + ' ج'}</td>` : ''}<td></td></tr></tfoot>`;
+}
+// علامة "تمام" + الملاحظة
+function pdMarkCell_(i, k, r){
+  const on = r.state === 'ok', note = (PD.data.notes || {})[r.key] || '';
+  const opts = ['قبل النظام'];
+  if (r.dep && Math.abs(r.dep.amount - r.amount) >= 0.01) opts.push('فرق ' + fmt(Math.abs(r.amount - r.dep.amount)) + ' ج');
+  if (note && !opts.includes(note)) opts.push(note);
+  return `<div class="pd-mark"><input type="checkbox" aria-label="تمام" ${on ? 'checked' : ''} onchange="pdMark_(${i},${k},this.checked)">
+    <select class="pd-cell" aria-label="ملاحظة" onchange="pdNote_(${i},${k},this)"><option value="">— ملاحظة —</option>${opts.map(o => `<option value="${qEsc(o)}" ${o === note ? 'selected' : ''}>${qEsc(o)}</option>`).join('')}<option value="__w">✏️ اكتب...</option></select></div>`;
+}
+function pdNote_(i, k, el){
+  if (el.value !== '__w') return pdMark_(i, k, el.value ? true : PD.data.records[i].rows[k].state === 'ok', el.value);
+  const inp = document.createElement('input');
+  inp.className = 'pd-cell'; inp.placeholder = 'اكتب ودوس Enter'; inp.value = (PD.data.notes || {})[PD.data.records[i].rows[k].key] || '';
+  inp.onkeydown = e => { if (e.key === 'Enter') inp.blur(); };
+  inp.onblur = () => { const v = inp.value.trim(); if (v) pdMark_(i, k, true, v); else pdDrawDetail_(); };
+  el.replaceWith(inp); inp.focus();
+}
+function pdMark_(i, k, on, note){
+  const d = PD.data, key = d.records[i].rows[k].key;
+  d.notes = d.notes || {};
+  const text = on ? (note === undefined ? d.notes[key] || '' : note) : '';
+  d.ok = d.ok.filter(x => x !== key);
+  if (on) d.ok.push(key);
+  if (text) d.notes[key] = text; else delete d.notes[key];
+  pdSave1_('setPayFlag', { key, on, note: text });
 }
 /* ---- معاينة المشروع قبل الربط: مفيش حاجة بتتحفظ غير بالتأكيد ---- */
 let PDP = null;
@@ -19619,4 +19649,4 @@ async function matHistDoDelete(usageId){
 })();
 </script>
 </body>
-</html>
+</html>س
