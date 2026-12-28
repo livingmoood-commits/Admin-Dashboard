@@ -7925,8 +7925,8 @@ function pdDrawDetail_(){
     </div>
     <div class="pd-link ${linked ? '' : 'need'}">
       <span>${linked ? 'مشروع السجل كله:' : 'اختار مشروع للسجل كله، أو لكل دفعة من الجدول:'}</span>
-      ${pdPair_(rec.project, `pdAct_('setPayProject',{name:PD.data.records[${i}].name,project:this.value})`, { label: 'مشروع السجل' })}
-      ${guess ? `<button class="btn btn-sm btn-outline" onclick="pdAct_('setPayProject',{name:PD.data.records[${i}].name,project:pdSuggest_(PD.data.records[${i}])})">مقترح: ${qEsc(guess)} — اربط</button>` : ''}
+      ${pdPair_(rec.project, `pdPreview_(${i},this.value)`, { label: 'مشروع السجل' })}
+      ${guess ? `<button class="btn btn-sm btn-outline" onclick="pdPreview_(${i},pdSuggest_(PD.data.records[${i}]))">مقترح: ${qEsc(guess)} — راجع</button>` : ''}
     </div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th></tr></thead>
@@ -7940,6 +7940,41 @@ function pdDrawDetail_(){
       ${rec.rows.length || extra.length ? '' : `<tr><td colspan="${linked ? 8 : 5}">مفيش دفعات لسه</td></tr>`}</tbody></table></div>`;
   if (scroll) { const t = box.querySelector('.tbl-wrap-scroll'); if (t) t.scrollTop = scroll; }
 }
+/* ---- معاينة المشروع قبل الربط: مفيش حاجة بتتحفظ غير بالتأكيد ---- */
+let PDP = null;
+function pdPreview_(i, project){
+  const d = PD.data, rec = d.records[i];
+  if (!project) return pdAct_('setPayProject', { name: rec.name, project: '' }); // فك الربط
+  PDP = { name: rec.name, project };
+  pdDrawDetail_(); // الخانة ترجع زي ما كانت لحد ما تأكد
+  const taken = new Map();
+  d.records.forEach(o => { if (o !== rec) o.rows.forEach(r => { if (r.dep) taken.set(r.dep.dk, o.name); }); });
+  const mine = d.deposits.filter(m => String(m.project || '').trim() === project);
+  const free = mine.filter(m => !taken.has(m.dk)), used = new Set(), match = new Map();
+  const rows = rec.rows.filter(r => !r.project || r.project === project);
+  [true, false].forEach(sameDay => rows.forEach(r => {
+    if (match.has(r)) return;
+    const m = free.find(x => !used.has(x) && Math.abs(x.amount - r.amount) < 0.01 && (!sameDay || x.date === pdISO_(r.date)));
+    if (m) { used.add(m); match.set(r, m); }
+  }));
+  const sub = t => `<div style="font-size:11px;color:var(--muted);">${qEsc(String(t))}</div>`;
+  const dep = m => `<b>${fmt(m.amount)} ج</b> — ${qEsc(pdDay_(m.date))}${sub(m.desc)}`;
+  const rest = mine.filter(m => !used.has(m));
+  openCardModal(`
+    <div class="cd-head"><h3>ده المشروع؟ ${qEsc(project)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
+    <div style="font-weight:700;font-size:13px;margin-bottom:10px;">سجل: ${qEsc(rec.name)}<br>
+      دفعات ليها إيداع: <span style="color:var(--green);">${match.size} من ${rows.length}</span> — إيداعات المشروع كلها: ${fmt(pdSum_(mine))} ج — دفعات السجل: ${fmt(pdSum_(rows))} ج</div>
+    <div class="tbl-wrap"><table><thead><tr><th>دفعة العميل</th><th>إيداع المشروع المقابل</th></tr></thead>
+      <tbody>${rows.map(r => `<tr class="${match.has(r) ? '' : 'pd-miss'}"><td><b>${fmt(r.amount)} ج</b> — ${qEsc(pdDay_(r.date))}${sub(r.name)}</td><td>${match.has(r) ? '✔ ' + dep(match.get(r)) : 'مفيش إيداع بنفس المبلغ'}</td></tr>`).join('')}
+      ${rest.map(m => `<tr class="pd-extra"><td>${taken.has(m.dk) ? 'محسوب على: ' + qEsc(taken.get(m.dk)) : 'مفيش دفعة'}</td><td>${dep(m)}</td></tr>`).join('')}
+      ${rows.length || rest.length ? '' : '<tr><td colspan="2">مفيش دفعات ولا إيداعات</td></tr>'}</tbody></table></div>
+    ${mine.length ? '' : '<div class="msg err" style="display:block;">المشروع ده مفيش عليه أي إيداعات.</div>'}
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;">
+      <button class="btn btn-primary" onclick="pdConfirm_()">✔ أيوه هو ده — اربط</button>
+      <button class="btn btn-outline" onclick="closeCardModal()">لأ، إلغاء</button></div>`);
+  document.getElementById('cardDetailBody').classList.add('cd-wide');
+}
+function pdConfirm_(){ closeCardModal(); pdAct_('setPayProject', PDP); }
 async function pdReload_(){
   const d = await apiGet('getPayDeposits');
   if (!d || d.error || !d.records) throw new Error((d && d.error) || 'مفيش رد');
