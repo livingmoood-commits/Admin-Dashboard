@@ -1392,6 +1392,19 @@
     padding-left:34px !important; cursor:pointer;
   }
   input.lm-combo:focus, input.lm-combo.lm-sel-open{ outline:none; border-color:var(--gold); box-shadow:0 0 0 3px rgba(184,151,90,.18); background-color:#fff; cursor:text; }
+  .btn-outline .spinner{ border-color:rgba(184,151,90,.3); border-top-color:var(--gold); margin:0 0 0 6px; }
+  .adv-filter-count .mv-tot{ display:inline-block; margin-inline-start:14px; font-weight:800; font-size:13px; }
+  @media(pointer:fine){ input[type="date"]::-webkit-calendar-picker-indicator{ opacity:.55; pointer-events:none; } input[type="date"]{ cursor:pointer; } }
+  #lmCal{ position:fixed; z-index:100000; width:272px; padding:10px; direction:rtl; background:#fff; color:#1E1A15; border:1px solid #e7e0d4; border-radius:12px; box-shadow:0 12px 32px rgba(30,26,21,.25); font-family:inherit; }
+  #lmCal .h, #lmCal .f{ display:flex; gap:6px; align-items:center; justify-content:space-between; }
+  #lmCal .g{ display:grid; grid-template-columns:repeat(7,1fr); gap:2px; margin:8px 0; text-align:center; }
+  #lmCal b{ font-size:11px; color:#6B5E4E; }
+  #lmCal button{ all:unset; cursor:pointer; text-align:center; border-radius:7px; padding:6px 0; font-size:12.5px; }
+  #lmCal button:hover{ background:#F3EFEA; }
+  #lmCal button.o{ color:#b5ab9d; } #lmCal button.t{ box-shadow:inset 0 0 0 1px #B8975A; }
+  #lmCal button.s{ background:#B8975A; color:#fff; font-weight:700; } #lmCal button:disabled{ opacity:.25; cursor:default; }
+  #lmCal .h button{ width:28px; font-size:18px; } #lmCal .f button{ padding:6px 12px; font-weight:700; color:#8f7546; }
+  #lmCal select{ border:1px solid #e7e0d4; border-radius:7px; padding:4px; font-family:inherit; font-size:12.5px; background:#fff; color:#1E1A15; }
 </style>
 </head>
 <body>
@@ -7648,7 +7661,9 @@ function renderTreasuryMovesTab(){
     try {
       if (_editingMoveId) {
         btn.innerHTML='<span class="spinner"></span>جاري التحديث...';
-        await apiPost('updateTreasuryMove', { id: _editingMoveId, move });
+        const res = await apiPost('updateTreasuryMove', { id: _editingMoveId, move });
+        if (res && (res.success === false || res.error)) throw new Error(res.error || 'التعديل متحفظش');
+        if (res && res.warn) showToast(res.warn, 'error');
       } else {
         btn.innerHTML='<span class="spinner"></span>جاري الحفظ...';
         await apiPost('addTreasuryMove', { move });
@@ -7691,7 +7706,14 @@ function renderMovesFiltered(){
     return true;
   });
   const countEl = document.getElementById('movesFilterCount');
-  if (countEl) countEl.textContent = `${filtered.length} من ${_treasuryMoves.length} حركة`;
+  if (countEl) {
+    const sum = dep => filtered.reduce((s, m) => s + ((m.type === 'إيداع') === dep ? qNum(m.amount) : 0), 0);
+    const inSum = sum(true), outSum = sum(false);
+    countEl.innerHTML = `<span>${filtered.length} من ${_treasuryMoves.length} حركة</span>
+      <span class="mv-tot" style="color:var(--green)">إجمالي الإيداعات: ${fmt(inSum)} ج</span>
+      <span class="mv-tot" style="color:var(--red)">إجمالي المصاريف: ${fmt(outSum)} ج</span>
+      <span class="mv-tot">الصافي: <bdi dir="ltr">${fmt(inSum - outSum)}</bdi> ج</span>`;
+  }
   renderTreasuryMoves(filtered);
 }
 function renderTreasuryMoves(moves){
@@ -7715,10 +7737,10 @@ function renderDepositsBox(){
 }
 
 /* ---- إيداعات في الخزنة وناقصة من شيت "ايداعات" ---- */
-let _missing = [];
+let _missing = [], _missBusy = false;
 async function openMissingDeposits_(btn){
-  if (btn.disabled) return;
-  btn.disabled = true; btn.textContent = 'بيدور...';
+  if (_missBusy || btn.disabled) return; // ممنوع يشتغل مرتين حتى لو الصفحة اترسمت من جديد
+  _missBusy = true; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>بيدور...';
   try {
     const res = await apiGet('getMissingDeposits');
     if (!res || res.error || !res.moves) throw new Error((res && res.error) || 'ملف السيرفر الجديد لسه متنشرش');
@@ -7735,7 +7757,7 @@ async function openMissingDeposits_(btn){
         <td>${qEsc(String(m.project || '—'))}</td><td><b>${fmt(m.amount)} ج</b></td></tr>`).join('')}</tbody></table></div>`));
     document.getElementById('cardDetailBody').classList.add('cd-wide');
   } catch (err) { showToast('خطأ: ' + (err.message || err), 'error'); }
-  finally { btn.disabled = false; btn.textContent = '🔍 اللي ناقص من الشيت'; }
+  finally { _missBusy = false; btn.disabled = false; btn.textContent = '🔍 اللي ناقص من الشيت'; }
 }
 function missPick_(on){ document.querySelectorAll('.miss-chk').forEach(c => c.checked = on && !c.dataset.like); }
 async function copyMissingDeposits_(){
@@ -19822,6 +19844,64 @@ async function matHistDoDelete(usageId){
     });
   }).observe(document.body, { childList: true, subtree: true });
   window.addEventListener('resize', () => document.querySelectorAll('.lm-stick').forEach(c => { const w = scrollerOf(c); if (w) fix(w); }));
+})();
+</script>
+<script>
+/* كاليندر سريع موحد لكل خانات التاريخ (للماوس فقط — الموبايل بيستخدم بتاعه) */
+(function(){
+  if (!window.matchMedia('(pointer:fine)').matches) return;
+  const M = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+  const pad = n => String(n).padStart(2,'0');
+  const iso = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+  let box = null, inp = null, y = 0, m = 0;
+  const close = () => { if (box) box.remove(); box = inp = null; };
+  const off = v => (inp.min && v < inp.min) || (inp.max && v > inp.max);
+  function pick(v){
+    const el = inp; close();
+    if (el.value === v) return;
+    el.value = v;
+    el.dispatchEvent(new Event('input', { bubbles:true }));
+    el.dispatchEvent(new Event('change', { bubbles:true }));
+  }
+  function draw(){
+    const today = iso(new Date()), start = (new Date(y,m,1).getDay()+1) % 7; // الأسبوع بيبدأ السبت
+    const years = []; for (let i = Math.min(2020,y); i <= Math.max(new Date().getFullYear()+5,y); i++) years.push(i);
+    let days = ['س','ح','ن','ث','ر','خ','ج'].map(d => `<b>${d}</b>`).join('');
+    for (let i = 0; i < 42; i++){
+      const d = new Date(y, m, 1 - start + i), v = iso(d);
+      const c = [d.getMonth()!==m?'o':'', v===today?'t':'', v===inp.value?'s':''].join(' ');
+      days += `<button type="button" class="${c}" data-v="${v}" ${off(v)?'disabled':''}>${d.getDate()}</button>`;
+    }
+    box.innerHTML = `<div class="h"><button type="button" data-n="-1">›</button>
+      <select data-k="m">${M.map((n,i)=>`<option value="${i}" ${i===m?'selected':''}>${n}</option>`).join('')}</select>
+      <select data-k="y">${years.map(n=>`<option ${n===y?'selected':''}>${n}</option>`).join('')}</select>
+      <button type="button" data-n="1">‹</button></div><div class="g">${days}</div>
+      <div class="f"><button type="button" data-v="${today}" ${off(today)?'disabled':''}>النهارده</button><button type="button" data-v="">مسح</button></div>`;
+  }
+  function open(el){
+    close(); inp = el;
+    const base = el.value ? new Date(el.value+'T00:00') : new Date(); y = base.getFullYear(); m = base.getMonth();
+    box = document.createElement('div'); box.id = 'lmCal'; document.body.appendChild(box); draw();
+    box.addEventListener('mousedown', e => { e.stopPropagation(); if (!e.target.closest('select')) e.preventDefault(); });
+    box.addEventListener('click', e => {
+      e.stopPropagation();
+      const b = e.target.closest('button'); if (!b || b.disabled) return;
+      if (b.dataset.n){ const d = new Date(y, m + Number(b.dataset.n), 1); y = d.getFullYear(); m = d.getMonth(); draw(); }
+      else pick(b.dataset.v);
+    });
+    box.addEventListener('change', e => { e.stopPropagation(); if (e.target.dataset.k === 'm') m = Number(e.target.value); else y = Number(e.target.value); draw(); });
+    const r = el.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
+    box.style.top = Math.max(8, r.bottom + h + 6 > innerHeight ? r.top - h - 4 : r.bottom + 4) + 'px';
+    box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  }
+  document.addEventListener('click', e => {
+    const el = e.target;
+    if (el.matches && el.matches('input[type="date"]') && !el.disabled && !el.readOnly){ e.preventDefault(); if (inp !== el) open(el); }
+    else if (box && !box.contains(el)) close();
+  }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && box){ e.stopPropagation(); close(); } else if (e.key === 'Tab') close(); }, true);
+  document.addEventListener('scroll', e => { if (box && !box.contains(e.target)) close(); }, true);
+  window.addEventListener('resize', close);
 })();
 </script>
 </body>
