@@ -9402,14 +9402,13 @@ function pjRenderTabBody(){
   body.innerHTML = PJSTATE.active.length ? `
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">إجمالي التكلفة = عمالة المشروع + مصاريف المشروع + ديون المشروع (الباقي) + نصيبه من الثابتة والعامة (موزعة شهريًا بنسبة ساعات الشغل). دوس على أي رقم تشوف تفاصيله، أو على اسم المشروع للتفاصيل كلها.</div>
     <div class="tbl-wrap"><table><thead><tr>
-      <th>راجعت</th><th>المشروع</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون المشروع</th><th>ثابتة وعامة (نصيب)</th><th>إجمالي التكلفة</th>
-      <th>الإيرادات</th><th>صافي الربح</th><th></th>
+      <th>المشروع</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون المشروع</th><th>ثابتة وعامة (نصيب)</th><th>إجمالي التكلفة</th>
+      <th>الإيرادات</th><th>صافي الربح</th><th></th><th>راجعت</th>
     </tr></thead>
     <tbody>${rowsData.map(r => {
       const p = r.p, pj = qEscJs(p.project);
       return `
       <tr data-pj="${qEsc(p.project)}" class="pj-rv ${pjReviewClass_(r)}">
-        <td><input type="checkbox" aria-label="تمت المراجعة" style="width:18px;height:18px;" ${(PJSTATE.reviews || {})[String(p.project).trim()] ? 'checked' : ''} onchange="pjToggleReview_('${pj}', this)"></td>
         <td class="row-clickable" onclick="showProjectDetailModal('${pj}')"><b>${qEsc(p.project)}</b></td>
         <td class="row-clickable" title="تفاصيل العمالة" onclick="showProjectLaborModal_('${pj}')">${fmt(r.labor)} ج<div style="font-size:11px;color:var(--muted);">${fmt(r.hours)} س</div></td>
         <td class="row-clickable" title="تفاصيل المصاريف" onclick="showProjectExpensesModal_('${pj}')">${fmt(r.exp)} ج</td>
@@ -9423,15 +9422,16 @@ function pjRenderTabBody(){
           <button class="btn btn-sm btn-outline" title="أرشفة" onclick="pjArchive('${pj}')">📦 أرشيف</button>
           <button class="btn btn-sm btn-danger" title="حذف نهائي" onclick="pjConfirmDelete('${pj}')">🗑 حذف</button>
         </td>
+        <td><input type="checkbox" aria-label="تمت المراجعة" class="pj-check" ${(PJSTATE.reviews || {})[String(p.project).trim()] ? 'checked' : ''} data-rev="${r.rev === null ? '' : r.rev}" data-net="${r.net === null ? '' : r.net}" onchange="pjToggleReview_('${pj}', this)"></td>
       </tr>`;
     }).join('')}</tbody>
     <tfoot><tr class="tbl-totals-row">
-      <td></td><td><b>الإجمالي</b></td><td><b>${fmt(sumOf('labor'))} ج</b></td><td><b>${fmt(sumOf('exp'))} ج</b></td><td><b>${fmt(sumOf('debt'))} ج</b></td>
+      <td><b>الإجمالي</b></td><td><b>${fmt(sumOf('labor'))} ج</b></td><td><b>${fmt(sumOf('exp'))} ج</b></td><td><b>${fmt(sumOf('debt'))} ج</b></td>
       <td><b>${fmt(sumOf('share'))} ج</b></td><td><b>${fmt(sumOf('total'))} ج</b></td>
       <td><b>${fmt(rowsData.reduce((t, r) => t + (r.rev || 0), 0))} ج</b></td>
-      <td><b>${fmt(rowsData.reduce((t, r) => t + (r.net === null ? 0 : r.net), 0))} ج</b></td><td></td>
+      <td><b>${fmt(rowsData.reduce((t, r) => t + (r.net === null ? 0 : r.net), 0))} ج</b></td><td></td><td></td>
     </tr></tfoot></table></div>
-    <div style="width:max-content;margin-right:auto;margin-top:10px;font-size:12px;line-height:2;">${[['#d9a520','لسه متراجعش'],['#f7c1c1','متراجع: خسران'],['#b5d4f4','متراجع: التكلفة عدّت 80% من الإيراد'],['#c0dd97','متراجع: تمام']].map(l => `<div><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${l[0]};margin-left:6px;"></i>${l[1]}</div>`).join('')}</div>
+    <div style="width:max-content;margin-right:auto;margin-top:10px;font-size:12px;line-height:2;">${[['#c9a24a','لسه متراجعش'],['#c62828','متراجع: خسران'],['#1565c0','متراجع: التكلفة عدّت 80% من الإيراد'],['#1e7e34','متراجع: تمام']].map(l => `<div><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${l[0]};margin-left:6px;"></i>${l[1]}</div>`).join('')}</div>
   ` : `<div class="empty">مفيش مشاريع نشطة — دوس "+ مشروع جديد"</div>`;
 }
 // 2026-12-28: لون الصف حسب المراجعة والربح
@@ -9440,21 +9440,37 @@ function pjReviewClass_(r){
   if (r.net < 0) return 'rv-r';
   return r.net < r.rev * 0.2 ? 'rv-b' : 'rv-g';
 }
+function pjPaintReview_(box){
+  const num = v => v === '' ? null : Number(v), tr = box.closest('tr');
+  const cls = pjReviewClass_({ p: { project: tr.dataset.pj }, rev: num(box.dataset.rev), net: num(box.dataset.net) });
+  tr.classList.remove('rv-y', 'rv-r', 'rv-b', 'rv-g'); tr.classList.add(cls);
+}
 async function pjToggleReview_(name, box){
   const key = String(name).trim(), on = box.checked;
+  PJSTATE.reviews = PJSTATE.reviews || {};
+  const set = v => { if (v) PJSTATE.reviews[key] = true; else delete PJSTATE.reviews[key]; box.checked = v; pjPaintReview_(box); };
+  set(on); // اللون يتغير فورًا، والحفظ في الخلفية
   box.disabled = true;
   try {
     const res = await apiPost('setReviewFlag', { name: key, on });
     if (res && res.error) throw new Error(res.error);
-    PJSTATE.reviews = PJSTATE.reviews || {};
-    if (on) PJSTATE.reviews[key] = true; else delete PJSTATE.reviews[key];
-    pjRenderTabBody();
-  } catch (err) { box.checked = !on; box.disabled = false; showToast('العلامة متحفظتش: ' + (err.message || err), 'error'); }
+  } catch (err) { set(!on); showToast('العلامة متحفظتش: ' + (err.message || err), 'error'); }
+  box.disabled = false;
 }
 (function(){
   const st = document.createElement('style');
-  st.textContent = [['y','#d9a520','#2b1d00'],['r','#f7c1c1','#501313'],['b','#b5d4f4','#042c53'],['g','#c0dd97','#173404']]
-    .map(c => `tr.pj-rv.rv-${c[0]} td{background:${c[1]} !important;} tr.pj-rv.rv-${c[0]} td:not(:last-child), tr.pj-rv.rv-${c[0]} td:not(:last-child) *{color:${c[2]} !important;} tr.pj-rv.rv-${c[0]} td:last-child .btn-outline{background:#fff;color:#222;}`).join('');
+  st.textContent = [['y','201,162,74','.22'],['r','217,131,124','.18'],['b','111,159,208','.18'],['g','127,174,122','.18']]
+    .map(c => `tr.pj-rv.rv-${c[0]} td{background:rgba(${c[1]},${c[2]}) !important;} tr.pj-rv.rv-${c[0]} td:first-child{box-shadow:inset -4px 0 0 rgb(${c[1]});}`).join('') + `
+  tr.pj-rv td{transition:background-color .45s ease, box-shadow .45s ease;}
+  input.pj-check{appearance:none;-webkit-appearance:none;width:24px;height:24px;margin:0;border-radius:50%;border:2px solid #b9ad98;background:var(--white);cursor:pointer;position:relative;transition:background-color .25s, border-color .25s, transform .15s;}
+  input.pj-check:hover{transform:scale(1.1);}
+  input.pj-check::after{content:'';position:absolute;left:7px;top:3px;width:5px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:rotate(45deg);clip-path:inset(0 0 100% 0);transition:clip-path .3s ease .1s;}
+  input.pj-check:checked{background:#4f8a5b;border-color:#4f8a5b;animation:pjPop .35s ease;}
+  input.pj-check:checked::after{clip-path:inset(0);}
+  input.pj-check:focus-visible{outline:2px solid #c9a24a;outline-offset:2px;}
+  ${[['r','#c62828'],['g','#1e7e34'],['b','#1565c0']].map(c => `tr.pj-rv.rv-${c[0]} td{background:${c[1]} !important;} tr.pj-rv.rv-${c[0]} td:first-child{box-shadow:none;} tr.pj-rv.rv-${c[0]} td:not(:nth-last-child(-n+2)), tr.pj-rv.rv-${c[0]} td:not(:nth-last-child(-n+2)) *{color:#fff !important;} tr.pj-rv.rv-${c[0]} .btn-outline{background:#fff;color:#222;} tr.pj-rv.rv-${c[0]} input.pj-check:checked{background:#fff;border-color:#fff;} tr.pj-rv.rv-${c[0]} input.pj-check:checked::after{border-color:${c[1]};}`).join('')}
+  @keyframes pjPop{0%{transform:scale(.7)}60%{transform:scale(1.2)}100%{transform:scale(1)}}
+  @media (prefers-reduced-motion:reduce){tr.pj-rv td, input.pj-check, input.pj-check::after{transition:none;animation:none !important;}}`;
   document.head.appendChild(st);
 })();
 function pjOpenCreateModal2(){
