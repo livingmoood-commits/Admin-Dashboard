@@ -10199,6 +10199,7 @@ let PJSTATE = { tab: 'active', active: [], archived: [] };
 function pjArchRefresh_(){
   PJSTATE.archLive = null;
   if (PJSTATE.tab === 'archived' && document.querySelector('tr[data-pj]')) pjRenderTabBody();
+  else if (document.getElementById('pjMix')) { pjLoadArch_(); pjRenderMix_(); }
 }
 async function renderProjectsPage(token){
   if (typeof PJSTATE !== 'undefined') PJSTATE.archLive = null;
@@ -10229,6 +10230,7 @@ function pjRenderPage(){
           <button class="btn btn-primary btn-sm" onclick="pjOpenCreateModal2()">+ مشروع جديد</button>
         </div>
       </div>
+      <div id="pjMix"></div>
       <div class="q-steps" style="margin-bottom:14px;">
         <div class="step ${PJSTATE.tab==='active'?'active':''}" onclick="pjSwitchTab('active')">المشاريع النشطة (${PJSTATE.active.length})</div>
         <div class="step ${PJSTATE.tab==='archived'?'active':''}" onclick="pjSwitchTab('archived')">الأرشيف (${PJSTATE.archived.length})</div>
@@ -10258,13 +10260,10 @@ function pjKpis_(list){
     ${card('مشاريع خسرانة', losing, losing ? 'محتاجة مراجعة' : 'مفيش خسارة', losing ? 'var(--red)' : 'var(--green)')}
   </div>`;
 }
-function pjRenderTabBody(){
-  const body = document.getElementById('pjTabBody'); if (!body) return;
-  if (PJSTATE.tab === 'archived') {
-    // ⚠️ إضافة 2026-10-17: تفاصيل المشاريع المؤرشفة — الأرقام النهائية اللي اتحفظت وقت الأرشفة، عشان تعرف بترجّع إيه
-    const fx = PJSTATE.fx || null;
-    const snaps = (fx && fx.archSnaps) || {};
-    const rows = PJSTATE.archived.map(name => {
+// خانة نسب المشاريع: خسران / ربحه قليل / كسبان — للنشطة والأرشيف والإجمالي
+function pjArchRows_(fx){
+  const snaps = (fx && fx.archSnaps) || {};
+    return PJSTATE.archived.map(name => {
       const j = snaps[name] || {}, s = j.summary || null;
       const hours = s ? s.hours : Object.values(j.months || {}).reduce((t, v) => t + (Number(v) || 0), 0);
       const share = fx && fx.byProject[name] ? fx.byProject[name].total : (s && Number(s.share) || 0);
@@ -10280,14 +10279,81 @@ function pjRenderTabBody(){
       }
       return { name, s, at: j.at || '', hours: hours || (lp && lp.hours) || 0, share, months: Object.keys(j.months || {}).sort(), lp, calc };
     });
-    const v = x => x === null || x === undefined ? '—' : fmt(x) + ' ج';
-    const netCell = x => x === null || x === undefined ? '—' : `<b style="color:${x >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(x)} ج</b>`;
-    const kpiRows = rows.map(r => {
+}
+function pjArchKpiRows_(rows){
+    return rows.map(r => {
       const t = _pjSnapFull_(r.s) ? r.s : r.calc;
       if (!t) return { rev: null, net: null };
       if (r.lp && r.lp.rev > 0) return { rev: r.lp.rev, net: r.lp.rev - (Number(t.total) || 0) };
       return { rev: Number(t.revenue) || 0, net: t.net === null || t.net === undefined ? null : Number(t.net) };
     });
+}
+function pjLoadArch_(){
+  const missing = PJSTATE.archived.filter(n => !(PJSTATE.archLive && n in PJSTATE.archLive));
+  if (!missing.length || PJSTATE.archLoading) return;
+  PJSTATE.archLoading = true; PJSTATE.archErr = '';
+  apiGet('getArchivedSummaries').then(d => {
+    PJSTATE.archLive = PJSTATE.archLive || {};
+    missing.forEach(n => { PJSTATE.archLive[n] = (d && d.projects && d.projects[n]) || null; });
+  }).catch(err => { PJSTATE.archErr = String(err.message || err); })
+    .then(() => {
+      PJSTATE.archLoading = false;
+      if (PJSTATE.archErr) { pjRenderMix_(); showToast(/Unknown/i.test(PJSTATE.archErr) ? 'لازم تحدّث كود السيرفر (GS) وتعمل Deploy' : 'حسابات الأرشيف متحملتش: ' + PJSTATE.archErr, 'error'); }
+      else if (PJSTATE.tab === 'archived') pjRenderTabBody();
+      else pjRenderMix_(); // من غير ما نعيد رسم الجدول عشان الملاحظة اللي بتتكتب متضيعش
+    });
+}
+function pjRenderMix_(){
+  const box = document.getElementById('pjMix'); if (!box) return;
+  const fx = PJSTATE.fx;
+  const msg = t => { box.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:14px;">${t}</div>`; };
+  if (!fx) return msg('⚠️ نسب المشاريع مش معروضة لأن الديون والمصاريف الثابتة متحملتش.');
+  if (PJSTATE.archLoading) return msg('<span class="spinner"></span>بنحسب نسب المشاريع...');
+  if (PJSTATE.archErr) return msg('⚠️ أرقام الأرشيف متحملتش، فالنسب مش معروضة. حدّث الصفحة.');
+  const active = PJSTATE.active.map(p => ({ rev: p.financials ? (Number(p.financials.revenue) || 0) : null, net: fxAdjust(p, fx, p.project).net }));
+  const archived = pjArchKpiRows_(pjArchRows_(fx));
+  const kind = r => {
+    if (r.rev === null || r.net === null || r.net === undefined) return 'none';
+    if (r.net < 0) return 'loss';
+    if (r.rev <= 0) return 'none';
+    return r.net < r.rev * 0.2 ? 'low' : 'good'; // نفس قاعدة ألوان الصفوف
+  };
+  const cols = [active, archived, active.concat(archived)].map(list => {
+    const known = list.filter(r => kind(r) !== 'none');
+    return { known, skipped: list.length - known.length,
+      rev: known.reduce((t, r) => t + Number(r.rev), 0), net: known.reduce((t, r) => t + Number(r.net), 0) };
+  });
+  const ltr = x => `<bdi dir="ltr">${x}</bdi>`;
+  const dot = c => `<i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${c};margin-left:6px;"></i>`;
+  const countRow = (k, label, color) => `<tr><td>${dot(color)}${label}</td>${cols.map(c => {
+    const n = c.known.filter(r => kind(r) === k).length;
+    return `<td>${c.known.length ? `<b>${ltr(pjPct_(n, c.known.length))}</b> <small style="color:var(--muted);">(${n} من ${c.known.length})</small>` : '—'}</td>`;
+  }).join('')}</tr>`;
+  const skipped = cols[2].skipped;
+  box.innerHTML = `
+    <div class="tbl-wrap" style="margin-bottom:14px;overflow-x:auto;"><table>
+      <thead><tr><th>نسب المشاريع</th><th>النشطة</th><th>الأرشيف</th><th>الإجمالي</th></tr></thead>
+      <tbody>
+        ${countRow('loss', 'خسران', '#c62828')}
+        ${countRow('low', 'ربحه قليل (التكلفة فوق 80%)', '#1565c0')}
+        ${countRow('good', 'كسبان', '#1e7e34')}
+        <tr><td>صافي الربح ونسبته من الإيراد</td>${cols.map(c => `<td><b style="color:${c.net < 0 ? 'var(--red)' : 'var(--green)'}">${ltr(fmt(c.net))} ج</b> <small>${ltr(pjPct_(c.net, c.rev))}</small></td>`).join('')}</tr>
+      </tbody>
+    </table></div>
+    ${skipped ? `<div style="font-size:12px;color:var(--muted);margin:-8px 0 14px;">${skipped} مشروع من غير أرقام كفاية، مش داخل في النسب.</div>` : ''}`;
+}
+function pjRenderTabBody(){
+  const body = document.getElementById('pjTabBody'); if (!body) return;
+  pjLoadArch_();
+  pjRenderMix_();
+  if (PJSTATE.tab === 'archived') {
+    // ⚠️ إضافة 2026-10-17: تفاصيل المشاريع المؤرشفة — الأرقام النهائية اللي اتحفظت وقت الأرشفة، عشان تعرف بترجّع إيه
+    const fx = PJSTATE.fx || null;
+    const snaps = (fx && fx.archSnaps) || {};
+    const rows = pjArchRows_(fx);
+    const v = x => x === null || x === undefined ? '—' : fmt(x) + ' ج';
+    const netCell = x => x === null || x === undefined ? '—' : `<b style="color:${x >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(x)} ج</b>`;
+    const kpiRows = pjArchKpiRows_(rows);
     body.innerHTML = rows.length ? `
       ${pjKpis_(kpiRows)}
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">الأرقام دي آخر حالة للمشروع وقت ما اتأرشف. نصيب الثابتة والعامة لسه محسوب في الشهور اللي اشتغل فيها. دوس على المشروع تشوف ساعاته شهر بشهر.</div>
@@ -10317,17 +10383,6 @@ function pjRenderTabBody(){
       ${pjLegend_()}
       ${rows.some(r => !_pjSnapFull_(r.s)) ? `<div style="font-size:12px;color:var(--muted);margin-top:8px;">المشاريع اللي اتأرشفت من غير أرقام محفوظة، أرقامها محسوبة دلوقتي من ساعات الأرشيف والمصاريف الحالية.</div>` : ''}
     ` : `<div class="empty">مفيش مشاريع مؤرشفة</div>`;
-    // الأرقام اللي ملهاش إجمالي محفوظ بنجيبها من السيرفر — طلب واحد لكل المشاريع
-    const missing = rows.filter(r => !(PJSTATE.archLive && r.name in PJSTATE.archLive)).map(r => r.name); // الإيراد الحالي لازم للكل
-    if (missing.length && !PJSTATE.archLoading) {
-      PJSTATE.archLoading = true; PJSTATE.archErr = '';
-      apiGet('getArchivedSummaries').then(d => {
-        PJSTATE.archLive = PJSTATE.archLive || {};
-        missing.forEach(n => { PJSTATE.archLive[n] = (d && d.projects && d.projects[n]) || null; });
-      }).catch(err => { PJSTATE.archErr = String(err.message || err); })
-        .then(() => { PJSTATE.archLoading = false; if (PJSTATE.tab === 'archived' && !PJSTATE.archErr) pjRenderTabBody();
-          else if (PJSTATE.archErr) showToast(/Unknown/i.test(PJSTATE.archErr) ? 'لازم تحدّث كود السيرفر (GS) وتعمل Deploy' : 'حسابات الأرشيف متحملتش: ' + PJSTATE.archErr, 'error'); });
-    }
     return;
   }
   // ⚠️ تعديل 2026-10-12: تكلفة المشروع = عمالة + مصاريف المشروع + ديون المشروع (الباقي) + نصيبه من الثابتة والعامة بالساعات (fxAdjust)
