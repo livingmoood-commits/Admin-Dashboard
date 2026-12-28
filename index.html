@@ -10201,7 +10201,10 @@ function pjRenderPage(){
     <div class="panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
         <h3 style="margin:0;">كل المشاريع</h3>
-        <button class="btn btn-primary btn-sm" onclick="pjOpenCreateModal2()">+ مشروع جديد</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm btn-outline" onclick="pjReport_()">📊 ريبورت</button>
+          <button class="btn btn-primary btn-sm" onclick="pjOpenCreateModal2()">+ مشروع جديد</button>
+        </div>
       </div>
       <div class="q-steps" style="margin-bottom:14px;">
         <div class="step ${PJSTATE.tab==='active'?'active':''}" onclick="pjSwitchTab('active')">المشاريع النشطة (${PJSTATE.active.length})</div>
@@ -10265,7 +10268,7 @@ function pjRenderTabBody(){
     body.innerHTML = rows.length ? `
       ${pjKpis_(kpiRows)}
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">الأرقام دي آخر حالة للمشروع وقت ما اتأرشف. نصيب الثابتة والعامة لسه محسوب في الشهور اللي اشتغل فيها. دوس على المشروع تشوف ساعاته شهر بشهر.</div>
-      <div class="tbl-wrap"><table><thead><tr><th>المشروع</th><th>اتأرشف</th><th>الساعات</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون</th><th>ثابتة وعامة</th><th>إجمالي التكلفة</th><th>الإيرادات</th><th>صافي الربح</th><th>ملاحظات</th><th></th><th>راجعت</th></tr></thead>
+      <div class="tbl-wrap tbl-wrap-scroll pj-scroll"><table><thead><tr><th>المشروع</th><th>اتأرشف</th><th>الساعات</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون</th><th>ثابتة وعامة</th><th>إجمالي التكلفة</th><th>الإيرادات</th><th>صافي الربح</th><th>ملاحظات</th><th></th><th>راجعت</th></tr></thead>
       <tbody>${rows.map(r => {
         const s = r.s; let t = _pjSnapFull_(s) ? s : r.calc; // t = الأرقام المحفوظة، أو المحسوبة دلوقتي
         // الإيراد دايمًا الحالي (ممكن يتعدّل بعد الأرشفة) وصافي الربح بيتحسب عليه
@@ -10317,7 +10320,7 @@ function pjRenderTabBody(){
     ${fx ? '' : `<div class="msg err" style="display:block;margin-bottom:8px;">⚠️ الديون والمصاريف الثابتة متحملتش، فصافي الربح المعروض أعلى من الحقيقي. متراجعش دلوقتي. <button class="btn btn-sm btn-outline" onclick="renderProjectsPage(_navToken)">حاول تاني</button></div>`}
     ${fx ? pjKpis_(rowsData) : ''}
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">إجمالي التكلفة = عمالة المشروع + مصاريف المشروع + ديون المشروع (الباقي) + نصيبه من الثابتة والعامة (موزعة شهريًا بنسبة ساعات الشغل). دوس على أي رقم تشوف تفاصيله، أو على اسم المشروع للتفاصيل كلها.</div>
-    <div class="tbl-wrap"><table><thead><tr>
+    <div class="tbl-wrap tbl-wrap-scroll pj-scroll"><table><thead><tr>
       <th>المشروع</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون المشروع</th><th>ثابتة وعامة (نصيب)</th><th>إجمالي التكلفة</th>
       <th>الإيرادات</th><th>صافي الربح</th><th>ملاحظات</th><th></th><th>راجعت</th>
     </tr></thead>
@@ -10432,6 +10435,67 @@ async function pjSaveReview_(key, saved){
   @media (prefers-reduced-motion:reduce){tr.pj-rv td, input.pj-check, input.pj-check::after{transition:none;animation:none !important;}}`;
   document.head.appendChild(st);
 })();
+// 2026-12-28: ريبورت المشاريع (التاب المفتوح) بنفس ألوان الشاشة ومعاه شرح الألوان
+(function(){
+  const st = document.createElement('style');
+  // العناوين لازم تفضل فوق علامات "راجعت" والملاحظات وهي بتعدّي من تحتها
+  st.textContent = `#content .pj-scroll{max-height:calc(100vh - 110px);} #content .pj-scroll thead th{z-index:3;}`;
+  document.head.appendChild(st);
+})();
+const PJ_COLORS = [ // الكلاس، اللون، المعنى
+  ['y','#c9a24a','لسه متراجعش'], ['r','#c62828','متراجع: خسران'], ['b','#1565c0','متراجع: التكلفة عدّت 80% من الإيراد'],
+  ['g','#1e7e34','متراجع: تمام'], ['n','#8d8d8d','متراجع: من غير أرقام']
+];
+function pjReport_(){
+  const body = document.getElementById('pjTabBody'), table = body && body.querySelector('table');
+  if (!table) return showToast('مفيش مشاريع تتعمل لها ريبورت', 'error');
+  const archived = PJSTATE.tab === 'archived';
+  if (archived && PJSTATE.archLoading) return showToast('استنى لحظة، أرقام الأرشيف لسه بتتحمل', 'error');
+  // آخر عمودين (الزراير وعلامة المراجعة) ملهمش لازمة في الريبورت
+  const cells = tr => Array.from(tr.cells).slice(0, -2);
+  const cellHtml = td => {
+    const c = td.cloneNode(true), note = td.querySelector('textarea');
+    if (note) return '<div class="note">' + qEsc(note.value.trim()) + '</div>';
+    c.querySelectorAll('button, input').forEach(el => el.remove());
+    return c.innerHTML;
+  };
+  const row = (tr, cls) => `<tr class="${cls}">${cells(tr).map(td => `<td>${cellHtml(td)}</td>`).join('')}</tr>`;
+  const trs = Array.from(table.tBodies[0].rows);
+  const colorOf = tr => (PJ_COLORS.find(c => tr.classList.contains('rv-' + c[0])) || PJ_COLORS[0])[0];
+  const legend = PJ_COLORS.map(c => {
+    const list = trs.filter(tr => colorOf(tr) === c[0]);
+    const nets = list.map(tr => { const b = tr.querySelector('input.pj-check'); return b ? b.dataset.net : ''; }).filter(v => v !== '');
+    const net = nets.reduce((t, v) => t + Number(v), 0);
+    return `<tr><td><i style="background:${c[1]}"></i>${c[2]}</td><td>${list.length}</td><td>${nets.length ? '<bdi dir="ltr">' + fmt(net) + '</bdi> ج' : '—'}</td></tr>`;
+  }).join('');
+  const kpis = body.querySelector('.pj-kpis');
+  const total = table.tFoot ? row(table.tFoot.rows[0], 'total') : '';
+  const solid = PJ_COLORS.filter(c => 'rbg'.includes(c[0]))
+    .map(c => `.rep tr.${c[0]} td{background:${c[1]};} .rep tr.${c[0]} td, .rep tr.${c[0]} td *{color:#fff !important;}`).join('');
+  const title = archived ? 'تقرير المشاريع المؤرشفة' : 'تقرير المشاريع النشطة';
+  const html = `<style>
+    @page{size:A4 landscape;margin:10mm 8mm;}
+    :root{--green:#1e7e34;--red:#c62828;--gold:#B8975A;--muted:#6B5E4E;}
+    *{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    .pj-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px;}
+    .pj-kpi{border:1px solid #e7e0d4;border-radius:8px;padding:8px;text-align:center;}
+    .pj-kpi span, .pj-kpi small{display:block;font-size:10px;color:#6B5E4E;} .pj-kpi b{display:block;font-size:15px;}
+    .pj-kpi-bar{display:none;}
+    table.key{width:60%;margin-bottom:12px;} .key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-left:6px;vertical-align:middle;}
+    table.rep{font-size:10px;}
+    .rep thead tr, table.key thead tr{background:#1E1A15;}
+    .rep th, .rep td{text-align:center;padding:5px 3px;border:1px solid #ddd5c6;}
+    .rep tr.y td{background:#f3ebd7;} .rep tr.n td{background:#e6e6e6;}
+    .rep tr.total td{background:#1E1A15;color:#D4B483;font-weight:700;}
+    ${solid}
+    .note{max-width:150px;margin:auto;white-space:pre-wrap;overflow-wrap:anywhere;}
+  </style>
+  ${kpis ? kpis.outerHTML : ''}
+  <table class="key"><thead><tr><th>اللون ومعناه</th><th>عدد المشاريع</th><th>صافي الربح</th></tr></thead><tbody>${legend}</tbody></table>
+  <table class="rep"><thead><tr>${cells(table.tHead.rows[0]).map(th => `<th>${qEsc(th.textContent)}</th>`).join('')}</tr></thead>
+  <tbody>${trs.map(tr => row(tr, colorOf(tr))).join('')}${total}</tbody></table>`;
+  _openPrintDoc(buildGenericPrintShell_(title, html));
+}
 function pjOpenCreateModal2(){
   openCardModal(`
     <h3 style="margin-bottom:14px;">+ مشروع جديد</h3>
@@ -20276,4 +20340,4 @@ async function matHistDoDelete(usageId){
 })();
 </script>
 </body>
-</html>س
+</html>
