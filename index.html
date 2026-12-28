@@ -7761,7 +7761,9 @@ async function renderPayDeposits(token){
         .pd-link select{padding:8px;border:1px solid var(--border);border-radius:8px;min-width:190px;}
         .pd-link.need{border:1px dashed var(--gold-dim);border-radius:12px;padding:12px 14px;}
         .pd-sep{border-right:3px solid var(--border);}
-        select.pd-cell{padding:6px 8px;border:1px solid var(--border);border-radius:8px;min-width:130px;font-family:inherit;font-size:12px;}
+        select.pd-cell{padding:6px 8px;border:1px solid var(--border);border-radius:8px;width:100%;font-family:inherit;font-size:12px;}
+        .pd-pair{display:flex;gap:6px;justify-content:center;} .pd-pair > *{flex:1;min-width:140px;max-width:220px;} .pd-pair.col{flex-direction:column;align-items:center;} .pd-pair.col > *{flex:none;width:170px;}
+        #cardDetailBody .pd-pair > *{max-width:none;min-width:0;}
         tr.pd-miss td{background:rgba(198,40,40,.12);}
         tr.pd-extra td{background:rgba(230,160,0,.12);}
         @media (max-width:900px){ .pd-grid{grid-template-columns:1fr;} .pd-side{position:static;} .pd-list{max-height:300px;} .pd-stats{grid-template-columns:1fr 1fr;} .pd-stat:nth-child(odd){border:none;} .pd-nums b{font-size:15px;} }
@@ -7785,9 +7787,13 @@ async function renderPayDeposits(token){
 }
 // المشاريع النشطة + المتأرشفة
 function pdProjects_(){ return PD.data.projects.concat((PD.data.archivedProjects || []).filter(p => !PD.data.projects.includes(p))); }
-function pdProjectOptions_(cur){
-  const all = pdProjects_(), arch = new Set(PD.data.archivedProjects || []);
-  return all.concat(cur && !all.includes(cur) ? [cur] : []).map(p => `<option value="${qEsc(p)}" ${p === cur ? 'selected' : ''}>${qEsc(p)}${arch.has(p) ? ' (أرشيف)' : ''}</option>`).join('');
+// خانتين: مشاريع نشطة ومشاريع الأرشيف — الاختيار من واحدة بيفضّي التانية
+function pdPair_(cur, call, opt){
+  opt = opt || {};
+  const arch = PD.data.archivedProjects || [], act = PD.data.projects.filter(p => !arch.includes(p));
+  if (cur && !act.includes(cur) && !arch.includes(cur)) act.push(cur);
+  const sel = (list, empty, label) => `<select class="pd-cell" aria-label="${opt.label || 'المشروع'} — ${label}" ${opt.disabled ? 'disabled' : ''} onchange="${call}"><option value="">${qEsc(empty)}</option>${list.map(p => `<option value="${qEsc(p)}" ${p === cur ? 'selected' : ''}>${qEsc(p)}</option>`).join('')}</select>`;
+  return `<div class="pd-pair ${opt.column ? 'col' : ''}">${sel(act, opt.empty || '— مشروع نشط —', 'نشط')}${sel(arch, '— من الأرشيف —', 'أرشيف')}</div>`;
 }
 // اقتراح مشروع للسجل: من اسمه، ومن الإيداعات اللي بنفس مبالغ وتواريخ دفعاته. اقتراح بس، مبيربطش لوحده.
 function pdSuggest_(rec){
@@ -7870,7 +7876,7 @@ function pdDepTable_(list){
     <tbody>${list.map(m => `<tr><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${pdDepSelect_(m)}</td><td>${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div>`;
 }
 function pdDepSelect_(m){
-  return `<select class="pd-cell" aria-label="مشروع الإيداع" onchange="pdSetDep_(${PD.data.deposits.findIndex(x => x.dk === m.dk)},this.value)"><option value="">— اختار —</option>${pdProjectOptions_(String(m.project || '').trim())}</select>`;
+  return pdPair_(String(m.project || '').trim(), `pdSetDep_(${PD.data.deposits.findIndex(x => x.dk === m.dk)},this.value)`, { label: 'مشروع الإيداع' });
 }
 // التغيير بيظهر فورًا والحفظ في الخلفية
 async function pdSave1_(action, body){
@@ -7919,14 +7925,14 @@ function pdDrawDetail_(){
     </div>
     <div class="pd-link ${linked ? '' : 'need'}">
       <span>${linked ? 'مشروع السجل كله:' : 'اختار مشروع للسجل كله، أو لكل دفعة من الجدول:'}</span>
-      <select aria-label="المشروع" onchange="pdAct_('setPayProject',{name:PD.data.records[${i}].name,project:this.value})"><option value="">— اختار المشروع —</option>${pdProjectOptions_(rec.project)}</select>
+      ${pdPair_(rec.project, `pdAct_('setPayProject',{name:PD.data.records[${i}].name,project:this.value})`, { label: 'مشروع السجل' })}
       ${guess ? `<button class="btn btn-sm btn-outline" onclick="pdAct_('setPayProject',{name:PD.data.records[${i}].name,project:pdSuggest_(PD.data.records[${i}])})">مقترح: ${qEsc(guess)} — اربط</button>` : ''}
     </div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th></tr></thead>
       <tbody>${rec.rows.map((r, k) => `<tr class="${r.state === 'miss' ? 'pd-miss' : ''}">
         <td>${qEsc(pdDay_(r.date))}</td><td>${qEsc(r.name)}${r.method ? sub(r.method) : ''}</td><td><b>${fmt(r.amount)} ج</b></td>
-        <td><select class="pd-cell" aria-label="مشروع الدفعة" onchange="pdSetPay_(${i},${k},this.value)"><option value="">${rec.project ? 'زي السجل (' + qEsc(rec.project) + ')' : '— اختار —'}</option>${pdProjectOptions_(r.project)}</select></td>
+        <td>${pdPair_(r.project, `pdSetPay_(${i},${k},this.value)`, { label: 'مشروع الدفعة', column: true, empty: rec.project ? 'زي السجل (' + rec.project + ')' : '' })}</td>
         ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}` : '—'}</td>
         <td>${tag[r.state]}${r.state === 'miss' ? `<br><button class="btn btn-sm btn-outline" onclick="pdAct_('setPayFlag',{key:PD.data.records[${i}].rows[${k}].key,on:true})">تمت المراجعة</button>` : ''}</td>` : ''}
         <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k})">حذف</button></td></tr>`).join('')}
@@ -7976,7 +7982,7 @@ function pdDrawForm_(){
     
     return `<div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px;">
       <div class="field"><label>سجل العميل</label><select style="${style}" ${PDF.edit ? 'disabled' : ''} onchange="pdPick_(${n},this.value)"><option value="">— اختار —</option>${d.records.filter(r => !r.archived || r.name === it.customer).map(r => `<option value="${qEsc(r.name)}" ${r.name === it.customer ? 'selected' : ''}>${qEsc(r.name)}</option>`).join('')}</select></div>
-      <div class="field"><label>المشروع</label><select style="${style}" ${PDF.edit ? 'disabled' : ''} onchange="PDF.items[${n}].project=this.value"><option value="">— اختار المشروع —</option>${pdProjectOptions_(it.project)}</select></div>
+      <div class="field"><label>المشروع (نشط أو أرشيف)</label>${pdPair_(it.project, `PDF.items[${n}].project=this.value;pdDrawForm_()`, { disabled: !!PDF.edit })}</div>
       <div class="field" style="margin:0;"><label>المبلغ (ج)</label><input type="number" min="0" step="any" style="${style}" value="${it.amount}" oninput="PDF.items[${n}].amount=this.value;pdSplitNote_()"></div>
       ${PDF.split && PDF.items.length > 2 ? `<button type="button" class="btn btn-sm btn-danger" style="margin-top:8px;" onclick="PDF.items.splice(${n},1);pdDrawForm_()">شيل الجزء ده</button>` : ''}
     </div>`;
