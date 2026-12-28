@@ -9609,7 +9609,10 @@ async function dTodaySave(rowNum, field, inputEl){
   const payload = { date: DSTATE.date, row: rowNum };
   payload[field] = value;
   try {
-    await apiPost('updateDailyExpenseRow', payload);
+    const res = await apiPost('updateDailyExpenseRow', payload);
+    if (res && res.payrollSync && res.payrollSync.matched && !res.payrollSync.synced) {
+      _dTodayMsg('err', '✕ التعديل اتحفظ بس المسحوبات ماتسجلتش في المرتبات: ' + (res.payrollSync.reason || ''));
+    }
     rec[field] = value;
     inputEl.value = field === 'amount' ? value : value;
     if (tr) tr.classList.remove('saving');
