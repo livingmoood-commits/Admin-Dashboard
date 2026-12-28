@@ -7952,7 +7952,7 @@ function pdDrawDetail_(){
   box.innerHTML = `
     <div class="pd-head"><h2>${qEsc(rec.name)}</h2>
       <div style="display:flex;gap:8px;"><button class="btn btn-sm btn-primary" onclick="pdOpenForm_(${i})">+ دفعة</button>
-      <button class="btn btn-sm btn-outline" onclick="pdArchive_(${i})">${rec.archived ? '♻️ رجّعه' : '📦 أرشفة'}</button></div></div>
+      <button class="btn btn-sm btn-outline" onclick="pdArchive_(${i},this)">${rec.archived ? '♻️ رجّعه' : '📦 أرشفة'}</button></div></div>
     <div class="pd-nums">
       <div><span>الإجمالي ✎</span><input class="pd-amt" inputmode="decimal" aria-label="إجمالي السجل" title="دوس وعدّل، وبعدين Enter" value="${fmt(rec.total)}" onkeydown="if(event.key==='Enter')this.blur()" onchange="pdSetTotal_(${i},this)"> <b>ج</b></div>
       <div><span>المدفوع</span><b style="color:var(--green);">${fmt(paid)} ج</b></div>
@@ -7970,7 +7970,7 @@ function pdDrawDetail_(){
         <td>${pdPair_(r.project, `pdSetPay_(${i},${k},this.value)`, { label: 'مشروع الدفعة', column: true, empty: rec.project ? 'زي السجل (' + rec.project + ')' : '' })}</td>
         ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}` : ''}${pdLinkBtns_(i, k, r)}</td>
         <td>${r.state === 'diff' ? `<b style="color:var(--red);">⚠️ فيه مشكلة: الإيداع ${r.dep.amount < r.amount ? 'أقل' : 'أكتر'} بـ ${fmt(Math.abs(r.amount - r.dep.amount))} ج</b>` : tag[r.state]}</td>` : ''}
-        <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k})">حذف</button></td>
+        <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k},this)">حذف</button></td>
         <td>${pdMarkCell_(i, k, r)}</td></tr>`).join('')}
       ${extra.map(m => `<tr class="pd-extra"><td>—</td><td>مفيش دفعة مقابلة</td><td>—</td><td>${pdDepSelect_(m)}</td><td class="pd-sep">${qEsc(pdDay_(m.date))}</td><td><b>${fmt(m.amount)} ج</b>${sub(m.desc)}</td><td>إيداع زيادة</td><td></td><td></td></tr>`).join('')}
       ${rec.rows.length || extra.length ? '' : `<tr><td colspan="${linked ? 9 : 6}">مفيش دفعات لسه</td></tr>`}</tbody>${rec.rows.length || extra.length ? pdTotals_(rec, extra, paid, linked) : ''}</table></div>`;
@@ -8111,17 +8111,31 @@ async function pdAct_(action, body){
     if (action === 'updatePayment' || action === 'setPayTotal') showToast('✔ اتحفظ');
   } catch (err) { showToast('متحفظتش: ' + (err.message || err), 'error'); pdDraw_(); }
 }
-async function pdArchive_(i){
-  const rec = PD.data.records[i], left = rec.total - pdSum_(rec.rows);
-  if (!rec.archived && left > 0 && !(await openGenConfirm('السجل ده لسه باقي عليه ' + fmt(left) + ' ج. تأرشفه؟ الباقي هيفضل محسوب في "الباقي لينا برا".', 'أرشفة'))) return;
-  pdAct_('setPayFlag', { key: 'pdArch:' + rec.name, on: !rec.archived });
+// قفل واحد للأرشفة والحذف: الضغطة التانية بتتجاهل لحد ما الأولى تخلص
+async function pdOnce_(el, fn){
+  if (PD.busy) return;
+  PD.busy = true; if (el) el.disabled = true;
+  try { await fn(); }
+  finally { PD.busy = false; if (el) el.disabled = false; }
+}
+function pdArchive_(i, el){
+  return pdOnce_(el, async () => {
+    const rec = PD.data.records[i], left = rec.total - pdSum_(rec.rows);
+    const msg = rec.archived ? 'ترجّع "' + rec.name + '" من الأرشيف؟'
+      : 'تأرشف "' + rec.name + '"؟' + (left > 0.01 ? ' لسه باقي عليه ' + fmt(left) + ' ج، وهيفضل محسوب في "الباقي لينا برا".' : '');
+    if (!(await openGenConfirm(msg, rec.archived ? 'رجوع من الأرشيف' : 'أرشفة'))) return;
+    if (el) el.textContent = 'جاري الحفظ...';
+    await pdAct_('setPayFlag', { key: 'pdArch:' + rec.name, on: !rec.archived });
+  });
 }
 function pdRowRef_(rec, k){ const r = rec.rows[k]; return { customer: rec.name, index: k, payId: r.payId || '', oldAmount: r.amount, oldDate: r.date }; }
-async function pdDelete_(i, k){
+function pdDelete_(i, k, el){
+  return pdOnce_(el, async () => {
   const rec = PD.data.records[i], r = rec.rows[k];
   const where = r.payId ? 'هتتمسح من السجل والخزنة والإيداعات.' : 'دي دفعة قديمة: هتتمسح من سجل العميل بس، والخزنة والإيداعات مش هيتغيروا.';
   if (!(await openGenConfirm('تمسح دفعة ' + fmt(r.amount) + ' ج؟ ' + where, 'حذف الدفعة'))) return;
-  pdAct_('deletePayment', pdRowRef_(rec, k));
+  await pdAct_('deletePayment', pdRowRef_(rec, k));
+  });
 }
 
 /* ---- فورم الدفعة (جديدة / تعديل / تقسيم) ---- */
