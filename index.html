@@ -7574,6 +7574,10 @@ function renderTreasuryMovesTab(){
               <datalist id="m-project-list">${_allProjectsForTreasury.map(p => `<option value="${qEsc(p)}">`).join('')}</datalist>
             </div>
           </div>
+          <div class="field" id="m_client_box" style="display:none;">
+            <label>دفعة من عميل؟ (تتسجل في Payments)</label>
+            <select id="m_client"><option value="">بيحمّل السجلات...</option></select>
+          </div>
           <div style="display:flex;gap:8px;align-items:center;">
             <button type="submit" class="btn btn-primary" id="moveBtn" data-hotkey-save>حفظ الحركة</button>
             <button type="button" class="btn btn-outline btn-sm" id="cancelEditBtn" style="display:none;">إلغاء التعديل</button>
@@ -7635,6 +7639,7 @@ function renderTreasuryMovesTab(){
       </div>
     `;
   populateMovesProjectFilter();
+  initMoveClient_();
   renderMovesFiltered();
   renderDepositsBox();
   document.getElementById('af-date').addEventListener('change', e => { _movesFilters.date = e.target.value; renderMovesFiltered(); });
@@ -7665,8 +7670,17 @@ function renderTreasuryMovesTab(){
         if (res && (res.success === false || res.error)) throw new Error(res.error || 'التعديل متحفظش');
         if (res && res.warn) showToast(res.warn, 'error');
       } else {
+        const sel = document.getElementById('m_client'), client = move.type === 'إيداع' ? sel.value : '';
+        if (move.type === 'إيداع' && !_moveClients) throw new Error('سجلات العملاء لسه بتتحمل — استنى ثانية وجرب تاني');
         btn.innerHTML='<span class="spinner"></span>جاري الحفظ...';
-        await apiPost('addTreasuryMove', { move });
+        let res;
+        if (client) { // دالة "+ دفعة" نفسها: بتكتب في سجل العميل والخزنة والإيداعات مرة واحدة
+          const rec = _moveClients.find(r => r.name === client);
+          const project = move.project.trim() || (rec && rec.project) || '';
+          res = await apiPost('addClientPayment', { items: [{ customer: client, project, amount: Number(move.amount) }], date: pToEnGB(move.date || todayStr()), name: move.desc.trim(), method: '' });
+        } else res = await apiPost('addTreasuryMove', { move });
+        if (!res || res.success === false || res.error) throw new Error((res && res.error) || 'الحركة متحفظتش');
+        if (client) showToast('✔ اتسجلت دفعة لـ ' + client);
       }
       renderTreasury();
     } catch(err){ msg.className='msg err'; msg.textContent='خطأ: '+(err.message||err); btn.disabled=false; btn.textContent=_editingMoveId?'تحديث الحركة':'حفظ الحركة'; }
@@ -7677,6 +7691,32 @@ function renderTreasuryMovesTab(){
     if (!amount) return;
     try { await apiPost('setTreasuryCapital', { amount }); renderTreasury(); } catch(err){ showToast('خطأ: '+(err.message||err), 'error'); }
   });
+}
+/* إيداع من الخزنة = دفعة عميل: اختيار السجل (بيتحدد لوحده لو المشروع ليه سجل واحد بس) */
+let _moveClients = null;
+async function initMoveClient_(){
+  const sel = document.getElementById('m_client'), box = document.getElementById('m_client_box');
+  const type = document.getElementById('m_type'), project = document.getElementById('m_project');
+  if (!sel) return;
+  _moveClients = null;
+  let touched = false;
+  const sync = () => {
+    box.style.display = type.value === 'إيداع' && !_editingMoveId ? '' : 'none';
+    if (!_moveClients || touched) return;
+    const p = pdKey_(project.value), hits = p ? _moveClients.filter(r => pdKey_(r.project) === p) : [];
+    sel.value = hits.length === 1 ? hits[0].name : '';
+  };
+  sel.addEventListener('change', () => { touched = true; });
+  type.addEventListener('change', sync);
+  ['input', 'change', 'blur'].forEach(ev => project.addEventListener(ev, sync));
+  document.getElementById('moveForm').addEventListener('reset', () => { touched = false; setTimeout(sync); });
+  sync();
+  try {
+    const d = await apiGet('getPayDeposits');
+    _moveClients = (d.records || []).filter(r => !r.archived);
+    sel.innerHTML = '<option value="">لا — إيداع بس من غير دفعة</option>' + _moveClients.map(r => `<option value="${qEsc(r.name)}">${qEsc(r.name)}${r.project ? ' (' + qEsc(r.project) + ')' : ''}</option>`).join('');
+    sync();
+  } catch (e) { sel.innerHTML = '<option value="">سجلات العملاء متحملتش — حدّث الصفحة</option>'; }
 }
 // بيملى اختيارات "المشروع" في بار الفلتر من المشاريع الفعلية الموجودة في الحركات
 function populateMovesProjectFilter(){
@@ -8352,6 +8392,7 @@ function editTreasuryMove(id){
   const m = _treasuryMoves.find(x => String(x.id) === String(id));
   if (!m) return;
   _editingMoveId = id;
+  document.getElementById('m_client_box').style.display = 'none';
   document.getElementById('moveFormTitle').textContent = 'تعديل الحركة';
   document.getElementById('m_type').value = m.type;
   document.getElementById('m_amount').value = m.amount;
