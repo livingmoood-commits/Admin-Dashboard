@@ -7698,7 +7698,7 @@ function renderTreasuryMoves(moves){
   const box = document.getElementById('movesBox');
   if (!moves.length){ box.innerHTML = '<div class="empty">مفيش حركات مسجلة</div>'; return; }
   box.innerHTML = `<div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>النوع</th><th>المشروع</th><th>المبلغ</th><th>الرصيد بعدها</th><th></th></tr></thead>
-    <tbody>${moves.map(m=>`<tr><td>${m.date}</td><td>${m.desc}</td><td><span class="pill ${m.type==='إيداع'?'dep':'exp'}">${m.type}</span></td><td>${m.project||'—'}</td>
+    <tbody>${moves.map(m=>`<tr><td>${pdDay_(m.date)}</td><td>${m.desc}</td><td><span class="pill ${m.type==='إيداع'?'dep':'exp'}">${m.type}</span></td><td>${m.project||'—'}</td>
       <td style="color:${m.type==='إيداع'?'var(--green)':'var(--red)'}">${fmt(m.amount)} ج</td><td>${fmt(m.balanceAfter)} ج</td>
       <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="editTreasuryMove('${m.id}')">تعديل</button>
       <button class="btn btn-sm btn-danger" onclick="deleteTreasuryMoveConfirm('${m.id}')">حذف</button></td></tr>`).join('')}</tbody></table></div>`;
@@ -7710,14 +7710,15 @@ function renderDepositsBox(){
   const total = _deposits.reduce((s, m) => s + (Number(m.amount) || 0), 0);
   box.innerHTML = `<div style="font-size:13px;font-weight:700;color:var(--muted);margin-bottom:10px;">إجمالي الإيداعات في الشيت: ${fmt(total)} ج</div>
     <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th></tr></thead>
-    <tbody>${_deposits.map(m => `<tr><td>${qEsc(m.date)}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td style="color:var(--green);">${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div>`;
+    <tbody>${_deposits.map(m => `<tr><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td style="color:var(--green);">${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 /* ═══════════════ صفحة "دفعات وإيداعات" ═══════════════ */
 let PD = { data: null, sel: '', filter: 'all', q: '', extra: [] };
 let PDF = null; // فورم الدفعة المفتوح
 const pdSum_ = a => a.reduce((t, x) => t + (Number(x.amount) || 0), 0);
-const pdDay_ = s => /^\d{4}-\d{2}-\d{2}/.test(String(s)) ? pToEnGB(String(s).slice(0, 10)) : String(s || '');
+// كل التواريخ بتتعرض شهر/يوم/سنة (زي ساعة الجهاز) — العرض بس، المحفوظ في الشيت زي ما هو
+const pdDay_ = s => { const m = pdISO_(s).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[2]}/${m[3]}/${m[1]}` : String(s || ''); };
 const pdISO_ = s => { const m = String(s || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : String(s || '').slice(0, 10); };
 
 async function renderPayDeposits(token){
@@ -7741,7 +7742,13 @@ async function renderPayDeposits(token){
         .pd-side{position:sticky;top:12px;}
         .pd-list{max-height:calc(100vh - 110px);overflow-y:auto;}
         .pd-item{display:block;width:100%;text-align:right;font-family:inherit;background:#fff;color:inherit;border:1px solid var(--border);border-radius:12px;padding:11px 13px;margin-bottom:8px;cursor:pointer;}
-        .pd-item:hover{border-color:var(--gold-dim);}
+        .pd-item{transition:background-color .35s,border-color .25s,box-shadow .25s,opacity .35s;}
+        .pd-item:hover{border-color:var(--gold-dim);box-shadow:0 4px 14px rgba(0,0,0,.08);}
+        .pd-item:active{scale:.98;}
+        .pd-chip{transition:background-color .25s,color .25s,border-color .25s;}
+        .pd-mark input[type=checkbox]{transition:scale .15s;} .pd-mark input[type=checkbox]:active{scale:.85;}
+        @keyframes pdPop{from{opacity:0;transform:translateY(16px) scale(.97);}to{opacity:1;transform:none;}}
+        @media (prefers-reduced-motion:no-preference){ #cardDetailModal.open .cd-card{animation:pdPop .28s cubic-bezier(.22,.9,.3,1);} }
         .pd-item.active{border-color:var(--gold-dim);background:var(--cream);box-shadow:inset -4px 0 0 var(--gold-dim);}
         .pd-row{display:flex;justify-content:space-between;gap:8px;align-items:center;}
         .pd-row b{font-size:13.5px;}
@@ -7869,8 +7876,10 @@ function pdMatch_(d){
 }
 function pdDraw_(){
   const d = PD.data; if (!d || !document.getElementById('pdCards')) return;
-  PD.extra = pdMatch_(d);
-  const payments = pdSum_(d.records.flatMap(r => r.rows)), deposits = pdSum_(d.deposits);
+  PD.pool = pdMatch_(d); // كل الإيداعات الفاضية (شيت الإيداعات + إيداعات الخزنة)
+  PD.extra = PD.pool.filter(m => !m.tr); // "ملهاش دفعة" من شيت الإيداعات بس
+  const idle = new Set(PD.pool.filter(m => m.tr).map(m => m.dk));
+  const payments = pdSum_(d.records.flatMap(r => r.rows)), deposits = pdSum_(d.deposits.filter(m => !idle.has(m.dk)));
   const left = d.records.reduce((t, r) => t + Math.max(0, r.total - pdSum_(r.rows)), 0);
   const covered = pdCovered_(d.records.flatMap(r => r.rows));
   const diff = payments - deposits - covered;
@@ -7894,7 +7903,50 @@ function pdVisible_(){
       && (!q || (r.name + ' ' + r.project).toLowerCase().includes(q)))
     .sort((a, b) => pdRank_(a) - pdRank_(b) || b.miss - a.miss);
 }
+/* ---- الحركة: القايمة بتترسم من جديد، فبنفتكر مكان كل كارت ونحرّكه من القديم للجديد ---- */
+const PD_EASE = 'cubic-bezier(.22,.9,.3,1)';
+function pdAnim_(el, frames, opt){
+  if (!el || !el.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.animate(frames, Object.assign({ duration: 420, easing: PD_EASE, fill: 'backwards' }, opt));
+}
 function pdDrawList_(){
+  const box = document.getElementById('pdList'), old = new Map();
+  const top = box ? box.scrollTop : 0;
+  if (box) box.querySelectorAll('.pd-item').forEach(el => old.set(el.dataset.k, { y: el.offsetTop, w: el.querySelector('.pd-track i').style.width, c: el.className.replace(' active', '') }));
+  pdDrawListNow_();
+  if (!box) return;
+  box.scrollTop = top;
+  box.querySelectorAll('.pd-item').forEach((el, n) => {
+    const was = old.get(el.dataset.k);
+    if (!was) return pdAnim_(el, [{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { delay: Math.min(n, 10) * 35 });
+    const dy = was.y - el.offsetTop, changed = was.c !== el.className.replace(' active', '');
+    if (dy) pdAnim_(el, changed
+      ? [{ transform: `translateY(${dy}px)` }, { transform: `translateY(${dy / 2}px) scale(1.04)`, offset: .45 }, { transform: 'none' }]
+      : [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: changed ? 700 : 450 });
+    else if (changed) pdAnim_(el, [{ transform: 'scale(1)' }, { transform: 'scale(1.04)' }, { transform: 'scale(1)' }]);
+    const bar = el.querySelector('.pd-track i');
+    if (was.w !== bar.style.width) pdAnim_(bar, [{ width: was.w }, { width: bar.style.width }], { duration: 600 });
+  });
+}
+function pdDrawDetail_(){
+  const box = document.getElementById('pdDetail'), old = new Map();
+  if (box) box.querySelectorAll('tr[data-k]').forEach(tr => old.set(tr.dataset.k, tr.dataset.s));
+  pdDrawDetailNow_();
+  if (!box) return;
+  const view = PD.filter === 'extra' ? ':extra' : PD.sel;
+  if (box.dataset.view !== view) {
+    box.dataset.view = view;
+    pdAnim_(box, [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 300 });
+    return;
+  }
+  box.querySelectorAll('tr[data-k]').forEach(tr => {
+    const was = old.get(tr.dataset.k);
+    if (was === undefined || was === tr.dataset.s) return;
+    pdAnim_(tr, [{ opacity: .15, transform: 'translateX(-18px)' }, { opacity: 1, transform: 'none' }], { duration: 500 });
+    pdAnim_(tr.querySelector('input[type=checkbox]'), [{ transform: 'scale(.6)' }, { transform: 'scale(1.45)' }, { transform: 'scale(1)' }]);
+  });
+}
+function pdDrawListNow_(){
   const all = PD.data.records, act = all.filter(r => !r.archived);
   const tabs = [['all', 'النشطة', act.length], ['diff', 'فيها فرق', act.filter(r => r.miss).length], ['none', 'من غير مشروع', act.filter(pdNoProject_).length], ['arch', 'الأرشيف', all.length - act.length], ['extra', 'إيداعات ملهاش دفعة', PD.extra.length]];
   document.getElementById('pdFilters').innerHTML = tabs.map(([k, t, n]) => `<button type="button" class="pd-chip ${PD.filter === k ? 'active' : ''}" onclick="PD.filter='${k}';PD.sel='';pdDrawList_();pdDrawDetail_()">${t} (${n})</button>`).join('');
@@ -7910,7 +7962,7 @@ function pdDrawList_(){
     const head = rank && rank !== ranks[n - 1] ? `<div class="pd-done-head ${seen ? 'seen' : ''}">${heads[rank]} (${ranks.filter(x => x === rank).length})</div>` : '';
     const paid = pdSum_(r.rows), pct = r.total > 0 ? Math.min(100, paid / r.total * 100) : 0, rest = r.total - paid;
     const tag = done ? '<span class="pd-tag green">✔ تمام</span>' : seen ? '<span class="pd-tag gold">✔ متراجع</span>' : r.miss ? `<span class="pd-tag red">${r.miss} فرق</span>` : (pdNoProject_(r) ? '<span class="pd-tag gray">من غير مشروع</span>' : '');
-    return head + `<button type="button" class="pd-item ${done ? 'done' : seen ? 'seen' : ''} ${r.name === PD.sel ? 'active' : ''}" onclick="PD.sel=PD.data.records[${all.indexOf(r)}].name;pdDrawList_();pdDrawDetail_()">
+    return head + `<button type="button" data-k="${qEsc(r.name)}" class="pd-item ${done ? 'done' : seen ? 'seen' : ''} ${r.name === PD.sel ? 'active' : ''}" onclick="PD.sel=PD.data.records[${all.indexOf(r)}].name;pdDrawList_();pdDrawDetail_()">
       <div class="pd-row"><b>${qEsc(r.name)}</b>${tag}</div>
       <div class="pd-track"><i style="width:${pct}%"></i></div>
       <div class="pd-row pd-sub"><span>${fmt(paid)} من ${fmt(r.total)}</span><span>${rest > 0.01 ? 'باقي ' + fmt(rest) : '✔ خالص'}</span></div></button>`;
@@ -7943,7 +7995,7 @@ function pdSetPay_(i, k, project){
   const rec = PD.data.records[i], r = rec.rows[k]; r.project = project;
   pdSave1_('setPaymentProject', { customer: rec.name, pk: r.pk, project });
 }
-function pdDrawDetail_(){
+function pdDrawDetailNow_(){
   const box = document.getElementById('pdDetail'), d = PD.data; if (!box || !d) return;
   if (PD.filter === 'extra') {
     const w = box.querySelector('.tbl-wrap-scroll'), top = w ? w.scrollTop : 0;
@@ -7976,10 +8028,10 @@ function pdDrawDetail_(){
     </div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th><th>تمام / ملاحظة</th></tr></thead>
-      <tbody>${rec.rows.map((r, k) => `<tr class="${r.state === 'ok' ? 'pd-ok' : r.state === 'miss' || r.state === 'diff' ? 'pd-miss' : ''}">
+      <tbody>${rec.rows.map((r, k) => `<tr data-k="${qEsc(r.key)}" data-s="${r.state}" class="${r.state === 'ok' ? 'pd-ok' : r.state === 'miss' || r.state === 'diff' ? 'pd-miss' : ''}">
         <td>${qEsc(pdDay_(r.date))}</td><td>${qEsc(r.name)}${r.method ? sub(r.method) : ''}</td><td style="white-space:nowrap;"><input class="pd-amt" inputmode="decimal" aria-label="مبلغ الدفعة" title="دوس وعدّل، وبعدين Enter" value="${fmt(r.amount)}" onkeydown="if(event.key==='Enter')this.blur()" onchange="pdSetAmount_(${i},${k},this)"> <b>ج</b></td>
         <td>${pdPair_(r.project, `pdSetPay_(${i},${k},this.value)`, { label: 'مشروع الدفعة', column: true, empty: rec.project ? 'زي السجل (' + rec.project + ')' : '' })}</td>
-        ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}` : ''}${pdLinkBtns_(i, k, r)}</td>
+        ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}${r.dep.tr ? sub('من الخزنة') : ''}` : ''}${pdLinkBtns_(i, k, r)}</td>
         <td>${r.state === 'diff' ? `<b style="color:var(--red);">⚠️ فيه مشكلة: الإيداع ${r.dep.amount < r.amount ? 'أقل' : 'أكتر'} بـ ${fmt(Math.abs(r.amount - r.dep.amount))} ج</b>` : tag[r.state]}${r.state === 'match' && pdDays_(r.dep, r) ? sub('التاريخ مختلف ' + pdDays_(r.dep, r) + ' يوم') : ''}</td>` : ''}
         <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k},this)">حذف</button></td>
         <td>${pdMarkCell_(i, k, r)}</td></tr>`).join('')}
@@ -8053,9 +8105,9 @@ function pdPickDep_(i, k){
   const gap = m => Math.abs(new Date(m.date) - new Date(day)) || 0;
   // مقترحة: نفس المشروع أو اسمه في البيان أو نفس المبلغ ونفس التاريخ (الأقرب في التاريخ الأول). الباقي بالتاريخ من الأحدث.
   const near = m => !!pj && (pdKey_(m.project) === pj || pdKey_(m.desc).includes(pj)) || (m.date === day && Math.abs(m.amount - r.amount) < 0.01);
-  const top = PD.extra.filter(near).sort((a, b) => gap(a) - gap(b) || Math.abs(a.amount - r.amount) - Math.abs(b.amount - r.amount));
-  const others = PD.extra.filter(m => !near(m)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  const line = m => `<tr data-s="${qEsc([m.amount, pdDay_(m.date), m.desc, m.project].join(' ').toLowerCase())}"><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td><b>${fmt(m.amount)} ج</b></td>
+  const top = PD.pool.filter(near).sort((a, b) => gap(a) - gap(b) || Math.abs(a.amount - r.amount) - Math.abs(b.amount - r.amount));
+  const others = PD.pool.filter(m => !near(m)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const line = m => `<tr data-s="${qEsc([m.amount, pdDay_(m.date), m.desc, m.project].join(' ').toLowerCase())}"><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}${m.tr ? '<div style="font-size:11px;color:var(--muted);">من الخزنة</div>' : ''}</td><td>${qEsc(String(m.project || '—'))}</td><td><b>${fmt(m.amount)} ج</b></td>
         <td><button type="button" class="btn btn-sm btn-primary" onclick="closeCardModal();pdLink_(${i},${k},PD.data.deposits[${PD.data.deposits.findIndex(x => x.dk === m.dk)}].dk)">اختار</button></td></tr>`;
   const group = (title, list) => list.length ? `<tr><td colspan="5" style="background:var(--cream);font-weight:800;">${title} (${list.length})</td></tr>` + list.map(line).join('') : '';
   openCardModal(`
@@ -8095,7 +8147,7 @@ function pdPreview_(i, project){
   });
   const sub = t => `<div style="font-size:11px;color:var(--muted);">${qEsc(String(t))}</div>`;
   const dep = m => `<b>${fmt(m.amount)} ج</b> — ${qEsc(pdDay_(m.date))}${sub(m.desc)}`;
-  const rest = mine.filter(m => !used.has(m));
+  const rest = mine.filter(m => !used.has(m) && !m.tr);
   openCardModal(`
     <div class="cd-head"><h3>ده المشروع؟ ${qEsc(project)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
     <div style="font-weight:700;font-size:13px;margin-bottom:10px;">سجل: ${qEsc(rec.name)}<br>
@@ -8112,7 +8164,7 @@ function pdPreview_(i, project){
 }
 // إيداعات فاضية بنفس المبلغ بس متسجلة على مشروع تاني أو من غير مشروع (للعرض بس)
 function pdElsewhere_(r){
-  const list = PD.extra.filter(m => Math.abs(m.amount - r.amount) < 0.01).sort((a, b) => pdDays_(a, r) - pdDays_(b, r)).slice(0, 3);
+  const list = PD.pool.filter(m => Math.abs(m.amount - r.amount) < 0.01).sort((a, b) => pdDays_(a, r) - pdDays_(b, r)).slice(0, 3);
   return list.map(m => `<div style="font-size:11px;color:var(--muted);">بنفس المبلغ: ${qEsc(pdDay_(m.date))} — ${qEsc(String(m.desc))} — ${qEsc(String(m.project || 'من غير مشروع'))}</div>`).join('');
 }
 function pdConfirm_(){ closeCardModal(); pdAct_('setPayProject', PDP); }
