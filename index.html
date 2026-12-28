@@ -7972,7 +7972,7 @@ function pdDrawDetail_(){
     <div class="pd-link ${linked ? '' : 'need'}">
       <span>${linked ? 'مشروع السجل كله:' : 'اختار مشروع للسجل كله، أو لكل دفعة من الجدول:'}</span>
       ${pdPair_(rec.project, `pdPreview_(${i},this.value)`, { label: 'مشروع السجل' })}
-      ${guess ? `<button class="btn btn-sm btn-outline" onclick="pdPreview_(${i},pdSuggest_(PD.data.records[${i}]))">مقترح: ${qEsc(guess)} — راجع</button>` : ''}
+      ${guess ? `<button class="btn btn-sm btn-outline" onclick="pdPreview_(${i},pdSuggest_(PD.data.records[${i}]))">مقترح ${pdProjects_().includes(guess) && d.deposits.some(m => pdKey_(m.project) === pdKey_(guess)) ? '' : 'من الاسم بس'}: ${qEsc(guess)} — راجع</button>` : ''}
     </div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th><th>تمام / ملاحظة</th></tr></thead>
@@ -8101,7 +8101,7 @@ function pdPreview_(i, project){
     <div style="font-weight:700;font-size:13px;margin-bottom:10px;">سجل: ${qEsc(rec.name)}<br>
       دفعات ليها إيداع: <span style="color:var(--green);">${match.size} من ${rows.length}</span> — إيداعات المشروع كلها: ${fmt(pdSum_(mine))} ج — دفعات السجل: ${fmt(pdSum_(rows))} ج</div>
     <div class="tbl-wrap"><table><thead><tr><th>دفعة العميل</th><th>إيداع المشروع المقابل</th></tr></thead>
-      <tbody>${rows.map(r => `<tr class="${match.has(r) && Math.abs(match.get(r).amount - r.amount) < 0.01 ? '' : 'pd-miss'}"><td><b>${fmt(r.amount)} ج</b> — ${qEsc(pdDay_(r.date))}${sub(r.name)}</td><td>${match.has(r) ? (Math.abs(match.get(r).amount - r.amount) < 0.01 ? '✔ ' : '⚠️ المبلغ مختلف: ') + dep(match.get(r)) : 'مفيش إيداع بنفس المبلغ'}</td></tr>`).join('')}
+      <tbody>${rows.map(r => `<tr class="${match.has(r) && Math.abs(match.get(r).amount - r.amount) < 0.01 ? '' : 'pd-miss'}"><td><b>${fmt(r.amount)} ج</b> — ${qEsc(pdDay_(r.date))}${sub(r.name)}</td><td>${match.has(r) ? (Math.abs(match.get(r).amount - r.amount) < 0.01 ? '✔ ' : '⚠️ المبلغ مختلف: ') + dep(match.get(r)) : 'مفيش إيداع بنفس المبلغ على المشروع' + pdElsewhere_(r)}</td></tr>`).join('')}
       ${rest.map(m => `<tr class="pd-extra"><td>${taken.has(m.dk) ? 'محسوب على: ' + qEsc(taken.get(m.dk)) : 'مفيش دفعة'}</td><td>${dep(m)}</td></tr>`).join('')}
       ${rows.length || rest.length ? '' : '<tr><td colspan="2">مفيش دفعات ولا إيداعات</td></tr>'}</tbody></table></div>
     ${mine.length ? '' : '<div class="msg err" style="display:block;">المشروع ده مفيش عليه أي إيداعات.</div>'}
@@ -8109,6 +8109,11 @@ function pdPreview_(i, project){
       <button class="btn btn-primary" onclick="pdConfirm_()">✔ أيوه هو ده — اربط</button>
       <button class="btn btn-outline" onclick="closeCardModal()">لأ، إلغاء</button></div>`);
   document.getElementById('cardDetailBody').classList.add('cd-wide');
+}
+// إيداعات فاضية بنفس المبلغ بس متسجلة على مشروع تاني أو من غير مشروع (للعرض بس)
+function pdElsewhere_(r){
+  const list = PD.extra.filter(m => Math.abs(m.amount - r.amount) < 0.01).sort((a, b) => pdDays_(a, r) - pdDays_(b, r)).slice(0, 3);
+  return list.map(m => `<div style="font-size:11px;color:var(--muted);">بنفس المبلغ: ${qEsc(pdDay_(m.date))} — ${qEsc(String(m.desc))} — ${qEsc(String(m.project || 'من غير مشروع'))}</div>`).join('');
 }
 function pdConfirm_(){ closeCardModal(); pdAct_('setPayProject', PDP); }
 async function pdReload_(){
