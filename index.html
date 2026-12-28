@@ -7709,8 +7709,51 @@ function renderDepositsBox(){
   if (!_deposits.length){ box.innerHTML = '<div class="empty">مفيش إيداعات مسجلة</div>'; return; }
   const total = _deposits.reduce((s, m) => s + (Number(m.amount) || 0), 0);
   box.innerHTML = `<div style="font-size:13px;font-weight:700;color:var(--muted);margin-bottom:10px;">إجمالي الإيداعات في الشيت: ${fmt(total)} ج</div>
+    <button type="button" class="btn btn-sm btn-outline" style="margin-bottom:10px;" onclick="openMissingDeposits_(this)">🔍 اللي ناقص من الشيت</button>
     <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th></tr></thead>
-    <tbody>${_deposits.map(m => `<tr><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td style="color:var(--green);">${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div>`;
+    <tbody>${_deposits.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).map(m => `<tr><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td style="color:var(--green);">${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ---- إيداعات في الخزنة وناقصة من شيت "ايداعات" ---- */
+let _missing = [];
+async function openMissingDeposits_(btn){
+  if (btn.disabled) return;
+  btn.disabled = true; btn.textContent = 'بيدور...';
+  try {
+    const res = await apiGet('getMissingDeposits');
+    if (!res || res.error || !res.moves) throw new Error((res && res.error) || 'ملف السيرفر الجديد لسه متنشرش');
+    _missing = res.moves;
+    const head = `<div class="cd-head"><h3>ناقص من شيت الإيداعات (${_missing.length}) — ${fmt(_missing.reduce((s, m) => s + m.amount, 0))} ج</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>`;
+    openCardModal(head + (!_missing.length ? '<div class="empty">✔ مفيش حاجة ناقصة</div>' : `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <button type="button" class="btn btn-sm btn-outline" onclick="missPick_(true)">حدد كل اللي مفيش شبهه</button>
+        <button type="button" class="btn btn-sm btn-outline" onclick="missPick_(false)">إلغاء التحديد</button>
+        <button type="button" class="btn btn-sm btn-primary" id="missBtn" onclick="copyMissingDeposits_()">انقل المحدد</button></div>
+      <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th></th><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th></tr></thead>
+      <tbody>${_missing.map(m => `<tr><td><input type="checkbox" class="miss-chk" value="${qEsc(m.id)}" data-like="${m.like ? 1 : ''}" style="width:18px;height:18px;"></td><td>${qEsc(pdDay_(m.date))}</td>
+        <td>${qEsc(String(m.desc))}${m.like ? `<div style="font-size:11px;color:var(--red);">⚠️ في الشيت نفس المبلغ بتاريخ ${qEsc(pdDay_(m.like))} — اتأكد قبل ما تنقل</div>` : ''}</td>
+        <td>${qEsc(String(m.project || '—'))}</td><td><b>${fmt(m.amount)} ج</b></td></tr>`).join('')}</tbody></table></div>`));
+    document.getElementById('cardDetailBody').classList.add('cd-wide');
+  } catch (err) { showToast('خطأ: ' + (err.message || err), 'error'); }
+  finally { btn.disabled = false; btn.textContent = '🔍 اللي ناقص من الشيت'; }
+}
+function missPick_(on){ document.querySelectorAll('.miss-chk').forEach(c => c.checked = on && !c.dataset.like); }
+async function copyMissingDeposits_(){
+  const btn = document.getElementById('missBtn');
+  const ids = Array.from(document.querySelectorAll('.miss-chk:checked')).map(c => c.value);
+  if (btn.disabled) return;
+  if (!ids.length) return showToast('حدد إيداع الأول', 'error');
+  btn.disabled = true;
+  const total = _missing.filter(m => ids.includes(m.id)).reduce((s, m) => s + m.amount, 0);
+  if (!(await openGenConfirm('تنقل ' + ids.length + ' إيداع (' + fmt(total) + ' ج) لشيت "ايداعات"؟', 'نقل الإيداعات'))) { btn.disabled = false; return; }
+  btn.textContent = 'جاري النقل...';
+  try {
+    const res = await apiPost('copyMissingDeposits', { ids });
+    if (!res || res.error) throw new Error((res && res.error) || 'مفيش رد');
+    closeCardModal(); showToast('✔ اتنقل ' + res.count + ' إيداع');
+    const d = await apiGet('getDeposits', {});
+    _deposits = d.moves; renderDepositsBox();
+  } catch (err) { showToast('خطأ: ' + (err.message || err), 'error'); btn.disabled = false; btn.textContent = 'انقل المحدد'; }
 }
 
 /* ═══════════════ صفحة "دفعات وإيداعات" ═══════════════ */
