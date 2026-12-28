@@ -7747,6 +7747,10 @@ async function renderPayDeposits(token){
         .pd-row b{font-size:13.5px;}
         .pd-sub{font-size:11.5px;color:var(--muted);margin-top:4px;}
         .pd-tag{font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;white-space:nowrap;}
+        .pd-item.done,.pd-item.done:hover,.pd-item.done.active{background:rgba(46,125,50,.14);border-color:rgba(46,125,50,.45);}
+        .pd-item.done:not(.active){opacity:.7;}
+        .pd-tag.green{background:rgba(46,125,50,.18);color:var(--green);}
+        .pd-done-head{font-size:11.5px;font-weight:800;color:var(--green);margin:14px 2px 8px;border-top:2px dashed var(--border);padding-top:10px;}
         .pd-tag.red{background:rgba(198,40,40,.12);color:var(--red);}
         .pd-tag.gray{background:var(--cream);color:var(--muted);border:1px solid var(--border);}
         .pd-track{height:5px;border-radius:9px;background:var(--border);overflow:hidden;margin-top:7px;}
@@ -7767,11 +7771,11 @@ async function renderPayDeposits(token){
         select.pd-cell{padding:6px 8px;border:1px solid var(--border);border-radius:8px;width:100%;font-family:inherit;font-size:12px;}
         .pd-pair{display:flex;gap:6px;justify-content:center;} .pd-pair > *{flex:1;min-width:140px;max-width:220px;} .pd-pair.col{flex-direction:column;align-items:center;} .pd-pair.col > *{flex:none;width:170px;}
         #cardDetailBody .pd-pair > *{max-width:none;min-width:0;}
-        tr.pd-miss td{background:rgba(198,40,40,.12);}
-        tr.pd-ok td{background:rgba(46,125,50,.16);}
+        tr.pd-miss td{background:rgba(198,40,40,.18) !important;}
+        tr.pd-ok td{background:rgba(46,125,50,.18) !important;}
         .pd-mark{display:flex;gap:6px;align-items:center;justify-content:center;} .pd-mark input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);cursor:pointer;flex:none;}
         .pd-mark select.pd-cell,.pd-mark input.pd-cell{width:120px;}
-        tr.pd-extra td{background:rgba(230,160,0,.12);}
+        tr.pd-extra td{background:rgba(230,160,0,.16) !important;}
         @media (max-width:900px){ .pd-grid{grid-template-columns:1fr;} .pd-side{position:static;} .pd-list{max-height:300px;} .pd-stats{grid-template-columns:1fr 1fr;} .pd-stat:nth-child(odd){border:none;} .pd-nums b{font-size:15px;} }
       </style>
       <div class="pd-stats" id="pdCards"></div>
@@ -7867,12 +7871,19 @@ function pdDraw_(){
     .map(([t, v, c]) => `<div class="pd-stat"><span>${t}</span><b${c ? ` style="color:${c};"` : ''}>${fmt(v)} ج</b></div>`).join('');
   pdDrawList_(); pdDrawDetail_();
 }
+// سجل خلصان: خالص، وكل دفعاته مطابقة أو متعلّم عليها، ومفيش إيداع زيادة على مشروعه
+function pdDone_(rec){
+  if (!rec.rows.length || rec.total - pdSum_(rec.rows) > 0.01 || !rec.rows.every(r => r.state === 'match' || r.state === 'ok')) return false;
+  if (rec.rows.every(r => r.state === 'ok')) return true; // انت معلّم على الكل
+  const pjs = new Set(rec.rows.map(r => pdKey_(pdEff_(rec, r))).filter(Boolean));
+  return !PD.extra.some(m => pjs.has(pdKey_(m.project)));
+}
 function pdVisible_(){
   const q = PD.q.trim().toLowerCase();
   return PD.data.records.filter(r => (PD.filter === 'arch' ? r.archived : !r.archived)
       && (PD.filter !== 'diff' || r.miss) && (PD.filter !== 'none' || pdNoProject_(r))
       && (!q || (r.name + ' ' + r.project).toLowerCase().includes(q)))
-    .sort((a, b) => b.miss - a.miss);
+    .sort((a, b) => pdDone_(a) - pdDone_(b) || b.miss - a.miss);
 }
 function pdDrawList_(){
   const all = PD.data.records, act = all.filter(r => !r.archived);
@@ -7883,10 +7894,12 @@ function pdDrawList_(){
   document.querySelector('.pd-grid').style.gridTemplateColumns = extraOnly ? '1fr' : '';
   const list = extraOnly ? [] : pdVisible_();
   if (!extraOnly && !list.some(r => r.name === PD.sel)) PD.sel = list.length ? list[0].name : '';
-  document.getElementById('pdList').innerHTML = list.map(r => {
+  const doneCount = list.filter(pdDone_).length;
+  document.getElementById('pdList').innerHTML = list.map((r, n) => {
+    const done = pdDone_(r), head = done && n === list.length - doneCount ? `<div class="pd-done-head">✔ خلصانين (${doneCount})</div>` : '';
     const paid = pdSum_(r.rows), pct = r.total > 0 ? Math.min(100, paid / r.total * 100) : 0, rest = r.total - paid;
-    const tag = r.miss ? `<span class="pd-tag red">${r.miss} فرق</span>` : (pdNoProject_(r) ? '<span class="pd-tag gray">من غير مشروع</span>' : '');
-    return `<button type="button" class="pd-item ${r.name === PD.sel ? 'active' : ''}" onclick="PD.sel=PD.data.records[${all.indexOf(r)}].name;pdDrawList_();pdDrawDetail_()">
+    const tag = done ? '<span class="pd-tag green">✔ تمام</span>' : r.miss ? `<span class="pd-tag red">${r.miss} فرق</span>` : (pdNoProject_(r) ? '<span class="pd-tag gray">من غير مشروع</span>' : '');
+    return head + `<button type="button" class="pd-item ${done ? 'done' : ''} ${r.name === PD.sel ? 'active' : ''}" onclick="PD.sel=PD.data.records[${all.indexOf(r)}].name;pdDrawList_();pdDrawDetail_()">
       <div class="pd-row"><b>${qEsc(r.name)}</b>${tag}</div>
       <div class="pd-track"><i style="width:${pct}%"></i></div>
       <div class="pd-row pd-sub"><span>${fmt(paid)} من ${fmt(r.total)}</span><span>${rest > 0.01 ? 'باقي ' + fmt(rest) : '✔ خالص'}</span></div></button>`;
@@ -8025,14 +8038,18 @@ function pdLinkBtns_(i, k, r){
 function pdPickDep_(i, k){
   const r = PD.data.records[i].rows[k], rec = PD.data.records[i], pj = pdKey_(pdEff_(rec, r)), day = pdISO_(r.date);
   const gap = m => Math.abs(new Date(m.date) - new Date(day)) || 0;
-  // نفس المشروع الأول، وبعدين الأقرب في المبلغ، وبعدين الأقرب في التاريخ
-  const list = PD.extra.slice().sort((a, b) => (pdKey_(b.project) === pj) - (pdKey_(a.project) === pj) || Math.abs(a.amount - r.amount) - Math.abs(b.amount - r.amount) || gap(a) - gap(b));
+  // مقترحة: نفس المشروع أو اسمه في البيان أو نفس المبلغ ونفس التاريخ (الأقرب في التاريخ الأول). الباقي بالتاريخ من الأحدث.
+  const near = m => !!pj && (pdKey_(m.project) === pj || pdKey_(m.desc).includes(pj)) || (m.date === day && Math.abs(m.amount - r.amount) < 0.01);
+  const top = PD.extra.filter(near).sort((a, b) => gap(a) - gap(b) || Math.abs(a.amount - r.amount) - Math.abs(b.amount - r.amount));
+  const others = PD.extra.filter(m => !near(m)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const line = m => `<tr data-s="${qEsc([m.amount, pdDay_(m.date), m.desc, m.project].join(' ').toLowerCase())}"><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td><b>${fmt(m.amount)} ج</b></td>
+        <td><button type="button" class="btn btn-sm btn-primary" onclick="closeCardModal();pdLink_(${i},${k},PD.data.deposits[${PD.data.deposits.findIndex(x => x.dk === m.dk)}].dk)">اختار</button></td></tr>`;
+  const group = (title, list) => list.length ? `<tr><td colspan="5" style="background:var(--cream);font-weight:800;">${title} (${list.length})</td></tr>` + list.map(line).join('') : '';
   openCardModal(`
     <div class="cd-head"><h3>اختار إيداع لدفعة ${fmt(r.amount)} ج — ${qEsc(pdDay_(r.date))}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
-    <input type="search" placeholder="ابحث بالمبلغ أو التاريخ أو البيان أو المشروع..." autocomplete="off" oninput="const q=this.value.trim().toLowerCase().replace(/,/g,'');document.querySelectorAll('#pdPickRows tr').forEach(t=>t.style.display=t.dataset.s.includes(q)?'':'none')" style="width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;margin-bottom:10px;">
+    <input type="search" placeholder="ابحث بالمبلغ أو التاريخ أو البيان أو المشروع..." autocomplete="off" oninput="const q=this.value.trim().toLowerCase().replace(/,/g,'');document.querySelectorAll('#pdPickRows tr').forEach(t=>t.style.display=t.dataset.s===undefined||t.dataset.s.includes(q)?'':'none')" style="width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;margin-bottom:10px;">
     <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th><th></th></tr></thead>
-      <tbody id="pdPickRows">${list.map(m => `<tr data-s="${qEsc([m.amount, pdDay_(m.date), m.desc, m.project].join(' ').toLowerCase())}"><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td><b>${fmt(m.amount)} ج</b></td>
-        <td><button type="button" class="btn btn-sm btn-primary" onclick="closeCardModal();pdLink_(${i},${k},PD.data.deposits[${PD.data.deposits.findIndex(x => x.dk === m.dk)}].dk)">اختار</button></td></tr>`).join('') || '<tr data-s=""><td colspan="5">مفيش إيداعات فاضية</td></tr>'}</tbody></table></div>`);
+      <tbody id="pdPickRows">${group('⭐ مقترحة', top) + group('باقي الإيداعات', others) || '<tr><td colspan="5">مفيش إيداعات فاضية</td></tr>'}</tbody></table></div>`);
   document.getElementById('cardDetailBody').classList.add('cd-wide');
 }
 function pdLink_(i, k, dk){
