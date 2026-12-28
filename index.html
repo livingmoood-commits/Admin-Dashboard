@@ -1412,6 +1412,31 @@
   #lmCal .g button.s{ background:#B8975A; color:#fff; font-weight:800; }
   #lmCal .yr{ display:flex; align-items:center; justify-content:space-between; margin-top:8px; border-top:1px solid #eee6da; padding-top:8px; font-weight:800; font-size:13px; }
   #lmCal .yr button{ padding:4px 12px; color:#8f7546; font-weight:800; }
+
+  /* ===== مسحوبات الشركاء (2026-12-28) ===== */
+  .pw-kpis{ display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:14px; }
+  .pw-kpi{ background:var(--cream); border:1px solid var(--border); border-radius:12px; padding:14px 16px; display:flex; flex-direction:column; gap:2px; }
+  .pw-kpi span{ font-size:12.5px; font-weight:700; color:var(--muted); }
+  .pw-kpi b{ font-size:22px; }
+  .pw-kpi small{ font-size:11.5px; color:var(--muted); }
+  .pw-kpi-main{ background:#1e1a15; border-color:#1e1a15; }
+  .pw-kpi-main span, .pw-kpi-main small{ color:#d4b483; }
+  .pw-kpi-main b{ color:#fff; }
+  .pw-filter{ display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; }
+  .pw-filter .field{ margin:0; }
+  #pw-grid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(430px,1fr)); gap:14px; align-items:start; }
+  #pw-grid .pw-card{ margin:0; padding:14px; min-width:0; }
+  .pw-head{ display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; }
+  .pw-head h4{ margin:0; font-size:15px; }
+  .pw-head b{ font-size:18px; color:var(--red); }
+  .pw-badge{ font-size:11px; font-weight:600; color:var(--muted); background:var(--cream); border:1px solid var(--border); border-radius:20px; padding:1px 9px; }
+  .pw-scroll{ height:430px; max-height:430px; overflow-y:auto; }
+  table.pw-table{ width:100%; min-width:400px; table-layout:fixed; }
+  table.pw-table th, table.pw-table td{ padding:4px 3px; }
+  table.pw-table .d-input{ width:100%; font-size:12px; padding:5px 6px; }
+  .pw-add{ margin-top:12px; padding:10px; border:1px dashed var(--gold); border-radius:10px; }
+  .pw-add-title{ font-size:12px; font-weight:800; color:var(--muted); margin-bottom:4px; }
+  @media(max-width:600px){ #pw-grid{ grid-template-columns:minmax(0,1fr); } }
 </style>
 </head>
 <body>
@@ -14087,61 +14112,91 @@ function pwLastItemFor(partnerName){
   return '';
 }
 
+function pwFilter_(){ return PWSTATE.f || (PWSTATE.f = { q: '', from: '', to: '' }); }
+function pwFiltering_(){ const f = pwFilter_(); return !!(f.q.trim() || f.from || f.to); }
+function pwFiltered_(p){
+  const f = pwFilter_(), q = revmNorm_(f.q);
+  return (p.items || []).filter(it => {
+    const d = revmIso_(it.date);
+    if ((f.from || f.to) && (!d || (f.from && d < f.from) || (f.to && d > f.to))) return false;
+    return !q || revmNorm_(it.item).includes(q) || revmNorm_(it.amount).includes(q);
+  });
+}
+function pwApplyFilter_(){
+  if (!PWSTATE.data) return;
+  PWSTATE.data.partners.forEach(p => pwRenderColumn(p.name));
+  pwRefreshTotalsUI();
+}
+function pwSetFilter(key, val){ pwFilter_()[key] = val; pwApplyFilter_(); }
+function pwQuick(kind){
+  const f = pwFilter_(), now = new Date();
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const m = now.getMonth() - (kind === 'prev' ? 1 : 0);
+  if (kind === 'clear') { f.q = ''; f.from = ''; f.to = ''; }
+  else { f.from = iso(new Date(now.getFullYear(), m, 1)); f.to = iso(new Date(now.getFullYear(), m + 1, 0)); }
+  document.getElementById('pwQ').value = f.q;
+  document.getElementById('pwFrom').value = f.from;
+  document.getElementById('pwTo').value = f.to;
+  pwApplyFilter_();
+}
+
 async function renderPartnerWithdrawals(token){
   document.getElementById('content').innerHTML = '<div class="loading-row">جاري التحميل...</div>';
   try {
     const data = await apiGet('listPartnerWithdrawals');
     if (isStaleNav(token)) return;
     PWSTATE.data = data;
+    const f = pwFilter_();
     document.getElementById('content').innerHTML = `
-      <div class="panel" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-        <div>
-          <h3 style="margin:0;">مسحوبات الشركاء</h3>
-          <div style="font-size:12px;color:var(--muted);margin-top:4px;">${data.grandCount} بند مسجل — بيتسجلوا في شيت "مسحوبات_شركاء" مباشرة</div>
-        </div>
-        <div style="font-weight:800;font-size:18px;">إجمالي الشركاء الثلاثة: <span id="pw-grand-total" style="color:var(--red);">${fmt(data.grandTotal)} ج</span></div>
+      <div class="pw-kpis">
+        <div class="pw-kpi pw-kpi-main"><span id="pw-grand-label">إجمالي الشركاء الثلاثة</span><b id="pw-grand-total"></b><small id="pw-grand-count"></small></div>
+        ${data.partners.map(p => `<div class="pw-kpi"><span>${qEsc(p.name)}</span><b id="pw-kpi-${qId(p.name)}"></b><small id="pw-share-${qId(p.name)}"></small></div>`).join('')}
       </div>
-      <div id="pw-grid" style="display:flex;flex-direction:column;gap:16px;">
+      <div class="panel pw-filter">
+        <div class="field" style="flex:1;min-width:180px;"><label>بحث</label><input id="pwQ" type="search" autocomplete="off" placeholder="اسم البند أو المبلغ" value="${qEsc(f.q)}" oninput="pwSetFilter('q',this.value)"></div>
+        <div class="field"><label>من تاريخ</label><input id="pwFrom" type="date" value="${qEsc(f.from)}" onchange="pwSetFilter('from',this.value)"></div>
+        <div class="field"><label>إلى تاريخ</label><input id="pwTo" type="date" value="${qEsc(f.to)}" onchange="pwSetFilter('to',this.value)"></div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="pwQuick('month')">الشهر ده</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="pwQuick('prev')">الشهر اللي فات</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="pwQuick('clear')">مسح الفلتر</button>
+      </div>
+      <div id="pw-grid">
         ${data.partners.map(p => pwColumnShellHtml(p)).join('')}
       </div>
     `;
     data.partners.forEach(p => pwRenderColumn(p.name));
+    pwRefreshTotalsUI();
   } catch(err){ showError(err); }
 }
 
 function pwColumnShellHtml(p){
+  const cols = '<colgroup><col style="width:30px;"><col style="width:136px;"><col><col style="width:92px;"><col style="width:34px;"></colgroup>';
   return `
-    <div class="panel" style="padding:14px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-        <h4 style="margin:0;">${qEsc(p.name)}</h4>
-        <span id="pw-count-${qId(p.name)}" style="font-size:11.5px;color:var(--muted);background:var(--bg2,#f4ede0);border-radius:20px;padding:2px 10px;">${p.count} بند</span>
+    <div class="panel pw-card">
+      <div class="pw-head">
+        <h4>${qEsc(p.name)} <span id="pw-count-${qId(p.name)}" class="pw-badge"></span></h4>
+        <b><span id="pw-total-${qId(p.name)}"></span> ج</b>
       </div>
-      <div style="font-weight:800;font-size:15px;margin-bottom:10px;">إجمالي: <span id="pw-total-${qId(p.name)}" style="color:var(--red);">${fmt(p.total)}</span> ج</div>
-      <div class="tbl-wrap tbl-wrap-scroll" style="max-height:260px;">
-        <table style="min-width:420px;table-layout:fixed;">
-          <colgroup><col style="width:26px;"><col style="width:96px;"><col><col style="width:100px;"><col style="width:30px;"></colgroup>
-          <thead><tr><th>#</th><th>تاريخ</th><th>البند</th><th>المبلغ</th><th></th></tr></thead>
+      <div class="tbl-wrap tbl-wrap-scroll pw-scroll">
+        <table class="pw-table">${cols}
+          <thead><tr><th>#</th><th>التاريخ</th><th>البند</th><th>المبلغ</th><th></th></tr></thead>
           <tbody id="pw-saved-${qId(p.name)}"></tbody>
         </table>
       </div>
-      <!-- ⚡ إصلاح 2026-09-19 ("الموبايل فيو بايظ"): الجدول ده (صفوف "إضافة بند" الجديدة)
-           كان width:100% من غير min-width ولا .tbl-wrap، عكس جدول "البنود المحفوظة" فوقه
-           بالظبط (اللي متعمول صح). على موبايل، عمود "البند" (النص الحر) كان بيتقصف لعرض
-           غير قابل للاستخدام (~20px) عشان باقي الأعمدة (# / تاريخ / مبلغ / حذف) عندها
-           عرض ثابت مش بينكمش. نفس الحل بالظبط بتاع الجدول اللي فوقه: min-width + سكرول
-           أفقي جوه .tbl-wrap. -->
-      <div class="tbl-wrap" style="margin-top:12px;">
-        <table style="min-width:420px;table-layout:fixed;">
-          <colgroup><col style="width:26px;"><col style="width:96px;"><col><col style="width:100px;"><col style="width:30px;"></colgroup>
-          <tbody id="pw-pending-${qId(p.name)}"></tbody>
-        </table>
+      <div class="pw-add">
+        <div class="pw-add-title">بند جديد</div>
+        <div class="tbl-wrap">
+          <table class="pw-table">${cols}
+            <tbody id="pw-pending-${qId(p.name)}"></tbody>
+          </table>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+          <button type="button" id="pw-savebtn-${qId(p.name)}" class="btn btn-primary btn-sm" onclick="pwSaveColumn('${qEscJs(p.name)}')">حفظ</button>
+          <button type="button" id="pw-addbtn-${qId(p.name)}" class="btn btn-outline btn-sm" onclick="pwAddPendingRow('${qEscJs(p.name)}')">+ إضافة صفوف</button>
+          <input type="text" inputmode="numeric" class="d-input" id="pw-bulk-${qId(p.name)}" value="1" title="عدد الصفوف" style="width:46px;text-align:center;padding:6px 4px;" onkeypress="return /[0-9]/.test(event.key)">
+        </div>
+        <div class="msg" id="pw-msg-${qId(p.name)}"></div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;">
-        <input type="text" inputmode="numeric" class="d-input" id="pw-bulk-${qId(p.name)}" value="1" style="width:44px;text-align:center;padding:6px 4px;" onkeypress="return /[0-9]/.test(event.key)">
-        <button type="button" id="pw-addbtn-${qId(p.name)}" class="btn btn-outline btn-sm" onclick="pwAddPendingRow('${qEscJs(p.name)}')">+ إضافة بند</button>
-        <button type="button" id="pw-savebtn-${qId(p.name)}" class="btn btn-primary btn-sm" onclick="pwSaveColumn('${qEscJs(p.name)}')">حفظ</button>
-      </div>
-      <div class="msg" id="pw-msg-${qId(p.name)}"></div>
     </div>`;
 }
 
@@ -14166,9 +14221,10 @@ function pwRenderColumn(partnerName){
   const p = PWSTATE.data.partners.find(x => x.name === partnerName);
   const savedBody = document.getElementById('pw-saved-' + qId(partnerName));
   if (savedBody) {
-    savedBody.innerHTML = !p.items.length
-      ? '<tr><td colspan="5" style="text-align:center;color:var(--muted);font-size:12px;">لسه مفيش بنود</td></tr>'
-      : p.items.map((it, i) => `
+    const list = pwFiltered_(p);
+    savedBody.innerHTML = !list.length
+      ? `<tr><td colspan="5" style="text-align:center;color:var(--muted);font-size:12px;">${pwFiltering_() ? 'مفيش بنود مطابقة للفلتر' : 'لسه مفيش بنود'}</td></tr>`
+      : list.map((it, i) => `
         <tr>
           <td style="text-align:center;color:var(--muted);font-size:11px;">${i + 1}</td>
           <td><input type="date" class="d-input" style="font-size:11.5px;padding:4px;" value="${qEsc(it.date)}" onfocus="this.select()" onchange="pwUpdateItem('${it.id}','${qEscJs(partnerName)}','date',this.value)"></td>
@@ -14225,16 +14281,7 @@ function pwPendingValidSum(partnerName){
 
 /* بتحدّث إجمالي العمود ده فورًا (إجمالي البنود المحفوظة + البنود اللي لسه بتتكتب)،
  * وكمان الإجمالي الكلي فوق للشركاء التلاتة — كل ده لحظي بمجرد الكتابة، من غير أي حفظ. */
-function pwLiveRefreshTotal(partnerName){
-  if (!PWSTATE.data) return;
-  const p = PWSTATE.data.partners.find(x => x.name === partnerName);
-  const savedTotal = p ? p.total : 0;
-  const liveTotal = savedTotal + pwPendingValidSum(partnerName);
-  const t = document.getElementById('pw-total-' + qId(partnerName)); if (t) t.textContent = fmt(liveTotal);
-
-  const grand = PWSTATE.data.partners.reduce((s, pp) => s + pp.total + pwPendingValidSum(pp.name), 0);
-  const grandEl = document.getElementById('pw-grand-total'); if (grandEl) grandEl.textContent = fmt(grand) + ' ج';
-}
+function pwLiveRefreshTotal(){ pwRefreshTotalsUI(); }
 
 function pwGenBatchId(){ return 'b' + Date.now() + '_' + Math.random().toString(36).slice(2, 10); }
 
@@ -14292,13 +14339,25 @@ async function pwSaveColumn(partnerName){
 }
 
 function pwRefreshTotalsUI(){
-  const fresh = PWSTATE.data;
-  fresh.partners.forEach(p => {
-    const t = document.getElementById('pw-total-' + qId(p.name)); if (t) t.textContent = fmt(p.total);
-    const c = document.getElementById('pw-count-' + qId(p.name)); if (c) c.textContent = p.count + ' بند';
+  const data = PWSTATE.data; if (!data) return;
+  const filtering = pwFiltering_();
+  const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  const rows = data.partners.map(p => {
+    const list = filtering ? pwFiltered_(p) : p.items;
+    // من غير فلتر: المحفوظ + اللي لسه بيتكتب
+    const total = filtering ? list.reduce((t, it) => t + (Number(it.amount) || 0), 0) : p.total + pwPendingValidSum(p.name);
+    return { name: p.name, total, count: filtering ? list.length : p.count };
   });
-  const grandEl = document.getElementById('pw-grand-total');
-  if (grandEl) grandEl.textContent = fmt(fresh.grandTotal) + ' ج';
+  const grand = rows.reduce((t, r) => t + r.total, 0);
+  rows.forEach(r => {
+    set('pw-total-' + qId(r.name), fmt(r.total));
+    set('pw-kpi-' + qId(r.name), fmt(r.total) + ' ج');
+    set('pw-count-' + qId(r.name), r.count + ' بند');
+    set('pw-share-' + qId(r.name), (grand ? Math.round(r.total / grand * 100) : 0) + '% من الإجمالي');
+  });
+  set('pw-grand-label', filtering ? 'إجمالي الفترة / البحث' : 'إجمالي الشركاء الثلاثة');
+  set('pw-grand-total', fmt(grand) + ' ج');
+  set('pw-grand-count', rows.reduce((t, r) => t + r.count, 0) + ' بند');
 }
 
 async function pwUpdateItem(id, partnerName, field, value){
