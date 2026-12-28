@@ -9359,18 +9359,39 @@ function dUpdateDebtPreview_(amount){
 function dConfirmDebtAllocation_(rowId, creditor, amount){
   const boxes = Array.from(document.querySelectorAll('.debt-item-cb:checked'));
   if (!boxes.length) return;
-  const items = boxes.map(cb => ({ id: cb.value, desc: cb.dataset.desc, remaining: Number(cb.dataset.remaining) }));
-  const { applied } = _debtWaterfallPreview_(items, amount);
-  const r = DSTATE.rows.find(r => r._id === rowId); if (!r) return;
-  r.debtAllocation = { creditor, itemIds: items.map(it => it.id) };
-  const distText = applied.map(a => `${a.desc} (${fmt(a.pay)} ج)`).join('، ');
-  r.note = `سداد دين — ${creditor} — اتوزع على: ${distText}`;
-  const currentDesc = String(r.desc || '').trim();
-  if (!currentDesc) r.desc = `سداد دين - ${creditor}`;
+  const i = DSTATE.rows.findIndex(r => r._id === rowId); if (i === -1) return;
+  const r = DSTATE.rows[i];
+  // 2026-12-28: السداد بيتسجل مصروف على مشروع الدين نفسه — ولو البنود على كذا مشروع، السطر بيتقسم سطر لكل مشروع
+  const groups = new Map();
+  let left = amount;
+  boxes.forEach(cb => {
+    const pay = Math.min(Number(cb.dataset.remaining), left);
+    if (!(pay > 0.001)) return;
+    left -= pay;
+    const d = (_debtsCache || []).find(x => String(x.id) === cb.value) || {};
+    const project = String(d.project || '').trim() || String(r.project || '').trim();
+    if (!groups.has(project)) groups.set(project, { project, amount: 0, ids: [], texts: [] });
+    const g = groups.get(project);
+    g.amount += pay; g.ids.push(cb.value); g.texts.push(`${cb.dataset.desc} (${fmt(pay)} ج)`);
+  });
+  const desc = String(r.desc || '').trim() || `سداد دين - ${creditor}`;
+  const ownProject = r.project; // قبل ما السطر الأصلي يتغير
+  const round = v => Math.round(v * 100) / 100;
+  const rows = Array.from(groups.values()).map((g, n) => Object.assign(n ? dNewRow() : r, {
+    desc, amount: round(g.amount), project: g.project,
+    note: `سداد دين — ${creditor} — اتوزع على: ${g.texts.join('، ')}`,
+    debtAllocation: { creditor, itemIds: g.ids }
+  }));
+  // لو المبلغ أكبر من الديون المختارة، الزيادة بتفضل مصروف عادي في سطر لوحده
+  if (left > 0.5) rows.push(Object.assign(dNewRow(), { desc, amount: round(left), project: ownProject }));
+  DSTATE.rows.splice(i, 1, ...rows);
   closeCardModal();
   dRenderRows();
+  dUpdateTotalBadge();
   dScheduleDraftSave();
-  showToast('✅ اتحدد توزيع السداد — هيتسجل فعليًا لما تدوس "حفظ"');
+  const noProject = Array.from(groups.keys()).includes('');
+  showToast(noProject ? '⚠️ الدين ده مش مربوط بمشروع — اختار المشروع في السطر قبل ما تحفظ'
+    : '✅ السداد هيتسجل على: ' + Array.from(groups.keys()).join('، ') + ' — دوس "حفظ"', noProject ? 'error' : 'success');
 }
 document.addEventListener('click', function(e){
   if (!e.target.closest('.d-quick-wrap') && !e.target.closest('.d-quick-popover') && !e.target.closest('.d-note-popover')) dCloseAllQuickTags();
@@ -9461,6 +9482,8 @@ async function dSaveAll(){
       }
       saved = rows.length;
       payrollSyncResults = res.payrollSync || [];
+      const missed = rows.filter((r, i) => ((res.projectSync || [])[i] || {}).synced === false);
+      if (missed.length) showToast('⚠️ اتسجل في اليوم بس موصلش لمصاريف المشروع: ' + missed.map(r => r.project + ' (' + fmt(r.amount) + ' ج)').join('، '), 'error');
     } catch (batchErr) {
       // ⚠️ إصلاح باج التكرار: كان بيرجع يسجل سطر سطر لأي خطأ حصل، حتى لو الطلب      // الأصلي (addDailyExpenseRows) فعليًا نجح في السيرفر وفقدنا بس الرد (تايم أوت/انقطاع      // نت) — في الحالة دي كنا بنعيد نسجل نفس الأسطر تاني باللي ودي لللي
       // الفعل سبب التكرار اللي ظاهر في الشيت. دلوقتي بنرجع للطريقة      // القديمة سطر سطر بس لو السبب فعليًا إن الأكشن لسة موجود في النسخة      // المنشورة حاليًا من الباك اند (تحديث حديث مش معمول له Deploy لسة جديدة بعد)، أي سبب      // تاني معناه احتمال إن السطر اتسجلت فعليًا في السيرفر والرد بس ما وصلش، فلو عملنا      // ريتراي من غير تأكيد هنسجل نفس الأسطر مرتين — وده بالضبط الشكل اللي      // المستخدم بيشتكي منه (صفوف متكررة في الشيت).
