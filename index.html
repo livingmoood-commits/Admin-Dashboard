@@ -9373,11 +9373,11 @@ function pjRenderTabBody(){
           <td style="white-space:nowrap;">${qEsc(r.at || '—')}</td>
           <td>${r.hours ? fmt(r.hours) + ' س' : '—'}</td>
           <td>${s ? v(s.labor) : '—'}</td>
-          <td>${v(exp)}</td>
+          <td class="row-clickable" title="تفاصيل المصاريف" onclick="showProjectExpensesModal_('${qEscJs(r.name)}')">${v(exp)}</td>
           <td>${s && s.debt ? `<span style="color:var(--red);">${fmt(s.debt)} ج</span>` : '—'}</td>
           <td class="row-clickable" onclick="fxShowProjectModal('${qEscJs(r.name)}')">${r.share ? fmt(r.share) + ' ج' : '—'}</td>
           <td><b>${s ? v(s.total) : '—'}</b></td>
-          <td>${v(rev)}</td>
+          <td class="row-clickable" title="تفاصيل الإيرادات" onclick="showProjectRevenueModal_('${qEscJs(r.name)}')">${v(rev)}</td>
           <td>${s ? netCell(s.net) : '—'}</td>
           <td style="text-align:left;"><button class="btn btn-sm btn-outline" onclick="pjUnarchive('${qEscJs(r.name)}')">♻️ إلغاء الأرشفة</button></td>
           <td><input type="checkbox" aria-label="تمت المراجعة" class="pj-check" ${(PJSTATE.reviews || {})[String(r.name).trim()] ? 'checked' : ''} data-rev="${rv === null ? '' : rv}" data-net="${net === null ? '' : net}" onchange="pjToggleReview_('${qEscJs(r.name)}', this)"></td>
@@ -14436,7 +14436,8 @@ function pMigrateRowName(name, idx){
     || /^الدفعة\s+.+\s+\(\d+\)$/.test(s);
   return isOldAuto ? pOrdinalName(idx) : s;
 }
-function pNewRow(idx){ return { _id:Math.random(), name: pOrdinalName(idx), amount:0, date:'', method:'', highlight:null }; }
+function pNewRow(i){ return Object.assign(pNewRowBase_(i), { payId: 'PAY:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) }); }
+function pNewRowBase_(idx){ return { _id:Math.random(), name: pOrdinalName(idx), amount:0, date:'', method:'', highlight:null }; }
 const pToISO = d => { if(!d) return ''; const p=(d||'').split('/'); return p.length===3 ? `${p[2]}-${p[1]}-${p[0]}` : ''; };
 const pToEnGB = iso => { if(!iso) return ''; const p=iso.split('-'); return p.length===3 ? `${p[2]}/${p[1]}/${p[0]}` : ''; };
 function pTodayEnGB(){ return pToEnGB(new Date().toISOString().slice(0,10)); }
@@ -14706,6 +14707,7 @@ async function pOpenCustomer(c){
   try {
     const d = await apiGet('payGetCashFlow', { name: c.name });
     if (_navToken !== navSnap || _pActionToken !== myTok) return; // المستخدم غيّر الصفحة/فتح حاجة تانية قبل ما الطلب يخلص
+    PSTATE.customer.project = d.project || '';
     PSTATE.rows = pStripSummaryRows(d.rows).map((r,i) => ({...r, name: pMigrateRowName(r.name, i), _id:Math.random()}));
     if (!PSTATE.rows.length) PSTATE.rows = [pNewRow(0)];
     // ⚠️ FIX 2026-08-12 ("بيقرا غلط"): شيت المشروع نفسه هو مصدر الحقيقة، مش صف
@@ -14854,6 +14856,7 @@ function pRenderEditor(){
             oninput="PSTATE.customer.address=this.value; pSaveSession();"></div>
         </div>
         <div class="q-info-box">
+          <div class="q-info-row"><label>مشروع الخزنة:</label><select id="p-b-project" onchange="PSTATE.customer.project=this.value; pSaveSession();"><option value="">— اختار —</option></select></div>
           <div class="q-info-row"><label>الإجمالي الكلي:</label><input type="text" class="ltr-num" autocomplete="off" inputmode="numeric" id="p-b-total" value="${c.total||0}" onkeypress="return /[0-9.]/.test(event.key)" oninput="PSTATE.customer.total=qNum(this.value); pRenderRows(); pSaveSession();"></div>
           <div class="q-info-row"><label>تاريخ استلام المشروع:</label><input autocomplete="off" type="date" id="p-b-date" value="${pToISO(c.date)}" oninput="PSTATE.customer.date=pToEnGB(this.value); pSaveSession();"></div>
         </div>
@@ -14897,6 +14900,16 @@ function pRenderEditor(){
     </div>
   `;
   pRenderRows();
+  pFillProjects_();
+}
+async function pFillProjects_(){
+  try {
+    const res = await apiGet('listProjects');
+    const sel = document.getElementById('p-b-project'); if (!sel) return;
+    const cur = (PSTATE.customer || {}).project || '';
+    sel.innerHTML = '<option value="">— اختار —</option>' + (res.projects || []).concat(cur && !(res.projects || []).includes(cur) ? [cur] : [])
+      .map(p => `<option value="${qEsc(p)}" ${p === cur ? 'selected' : ''}>${qEsc(p)}</option>`).join('');
+  } catch (e) { showToast('المشاريع متحملتش: ' + (e.message || e), 'error'); }
 }
 
 async function pSaveCashFlow(){
