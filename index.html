@@ -1474,6 +1474,11 @@
   @keyframes pjGrow{ from{ width:0; } }
   .pj-pct{ font-size:11.5px; font-weight:700; opacity:.75; white-space:nowrap; }
   @media(prefers-reduced-motion:reduce){ .pj-kpi, .pj-kpi-bar i{ animation:none !important; } }
+
+  .lab-chips{ display:flex; flex-wrap:wrap; gap:4px; justify-content:center; min-width:220px; }
+  .lab-chip{ font-size:11.5px; font-weight:700; white-space:nowrap; padding:2px 8px; border-radius:20px; background:var(--cream); border:1px solid var(--border); color:var(--ink); }
+  .lab-chip.night{ background:#2f2a3d; border-color:#2f2a3d; color:#fff; }
+  #cardDetailBody tr.lab-day td{ background:var(--cream); font-weight:800; border-top:2px solid var(--gold); }
 </style>
 </head>
 <body>
@@ -9899,17 +9904,32 @@ async function showProjectLaborModal_(project){
   try {
     const res = await apiGet('listHoursEntries', { filters: { project } });
     const list = (res.entries || []).slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    const byEmp = {};
-    list.forEach(e => { const m = byEmp[e.employee] = byEmp[e.employee] || { n: 0, h: 0, eh: 0, ea: 0, c: 0 }; m.n++; m.h += Number(e.hours) || 0; m.eh += Number(e.eveningHours) || 0; m.ea += Number(e.eveningAmount) || 0; m.c += Number(e.cost) || 0; });
+    // 2026-12-28: السجلات بالأيام — يوم الشغل = تاريخ فيه ساعات، والسهرة لوحدها متتحسبش يوم
+    const dayName = d => { const iso = revmIso_(d); if (!iso) return ''; const x = new Date(iso + 'T12:00:00'); return ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'][x.getDay()]; };
+    const short = d => { const m = revmIso_(d).match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? Number(m[2]) + '/' + Number(m[1]) : qEsc(d); };
+    const byEmp = {}, byDay = {};
+    list.forEach(e => {
+      const m = byEmp[e.employee] = byEmp[e.employee] || { days: {}, h: 0, eh: 0, ea: 0, c: 0 };
+      const d = m.days[e.date] = m.days[e.date] || { h: 0, eh: 0, ea: 0 };
+      d.h += Number(e.hours) || 0; d.eh += Number(e.eveningHours) || 0; d.ea += Number(e.eveningAmount) || 0;
+      m.h += Number(e.hours) || 0; m.eh += Number(e.eveningHours) || 0; m.ea += Number(e.eveningAmount) || 0; m.c += Number(e.cost) || 0;
+      (byDay[e.date] = byDay[e.date] || []).push(e);
+    });
     const tot = list.reduce((t, e) => t + (Number(e.cost) || 0), 0);
+    const dates = Object.keys(byDay).sort().reverse();
+    const chips = days => Object.keys(days).sort().map(k => {
+      const d = days[k], night = !d.h && (d.eh || d.ea);
+      return `<span class="lab-chip${night ? ' night' : ''}" title="${qEsc(k)}">${dayName(k)} ${short(k)}${night ? ' 🌙' : (d.eh || d.ea ? ' +🌙' : '')}</span>`;
+    }).join('');
     openCardModal(`
       <div class="cd-head"><h3>عمالة ${qEsc(project)} — ${fmt(tot)} ج</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
       <h4 style="margin:6px 0;">لكل موظف</h4>
-      <div class="tbl-wrap"><table><thead><tr><th>الموظف</th><th>سجلات</th><th>ساعات</th><th>ساعات سهر</th><th>مبالغ سهرات/مساعد</th><th>التكلفة</th></tr></thead>
-      <tbody>${Object.keys(byEmp).sort((a, b) => byEmp[b].c - byEmp[a].c).map(n => `<tr><td><b>${qEsc(n)}</b></td><td>${byEmp[n].n}</td><td>${fmt(byEmp[n].h)}</td><td>${fmt(byEmp[n].eh)}</td><td>${fmt(byEmp[n].ea)} ج</td><td><b>${fmt(byEmp[n].c)} ج</b></td></tr>`).join('')}</tbody></table></div>
-      <h4 style="margin:12px 0 6px;">يوم بيوم (${list.length} سجل)</h4>
-      <div class="tbl-wrap" style="max-height:380px;overflow-y:auto;"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>ساعات</th><th>سهر</th><th>مبلغ سهرة</th><th>التكلفة</th><th>ملاحظات</th></tr></thead>
-      <tbody>${list.map(e => `<tr><td>${qEsc(e.date)}</td><td>${qEsc(e.employee)}</td><td>${e.hours ? fmt(e.hours) : '—'}</td><td>${e.eveningHours ? fmt(e.eveningHours) : '—'}</td><td>${e.eveningAmount ? fmt(e.eveningAmount) + ' ج' : '—'}</td><td><b>${fmt(e.cost)} ج</b></td><td style="font-size:11px;color:var(--muted);">${qEsc(e.notes || '')}</td></tr>`).join('')}</tbody></table></div>`);
+      <div class="tbl-wrap"><table><thead><tr><th>الموظف</th><th>أيام الشغل</th><th>الأيام</th><th>ساعات</th><th>ساعات سهر</th><th>مبالغ سهرات/مساعد</th><th>التكلفة</th></tr></thead>
+      <tbody>${Object.keys(byEmp).sort((a, b) => byEmp[b].c - byEmp[a].c).map(n => { const m = byEmp[n]; return `<tr><td><b>${qEsc(n)}</b></td><td><b>${Object.values(m.days).filter(d => d.h > 0).length}</b></td><td><div class="lab-chips">${chips(m.days)}</div></td><td>${fmt(m.h)}</td><td>${fmt(m.eh)}</td><td>${fmt(m.ea)} ج</td><td><b>${fmt(m.c)} ج</b></td></tr>`; }).join('')}</tbody></table></div>
+      <h4 style="margin:12px 0 6px;">يوم بيوم (${dates.length} يوم)</h4>
+      <div class="tbl-wrap" style="max-height:420px;overflow-y:auto;"><table><thead><tr><th>الموظف</th><th>ساعات</th><th>سهر</th><th>مبلغ سهرة</th><th>التكلفة</th><th>ملاحظات</th></tr></thead>
+      <tbody>${dates.map(d => `<tr class="lab-day"><td colspan="4">${dayName(d)} <bdi dir="ltr">${qEsc(d)}</bdi> — ${new Set(byDay[d].map(e => e.employee)).size} موظف</td><td>${fmt(byDay[d].reduce((t, e) => t + (Number(e.cost) || 0), 0))} ج</td><td></td></tr>` +
+        byDay[d].map(e => `<tr><td>${qEsc(e.employee)}</td><td>${e.hours ? fmt(e.hours) : '—'}</td><td>${e.eveningHours ? fmt(e.eveningHours) : '—'}</td><td>${e.eveningAmount ? fmt(e.eveningAmount) + ' ج' : '—'}</td><td><b>${fmt(e.cost)} ج</b></td><td style="font-size:11px;color:var(--muted);">${qEsc(e.notes || '')}</td></tr>`).join('')).join('')}</tbody></table></div>`);
     document.getElementById('cardDetailBody').classList.add('cd-wide');
   } catch (err) { openCardModal(`<div class="cd-head"><h3>عمالة ${qEsc(project)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div><div class="msg err" style="display:block;">خطأ: ${qEsc(err.message || err)}</div>`); }
 }
