@@ -1462,6 +1462,18 @@
   #pw-grid .btn:hover, .pw-filter .btn:hover{ transform:translateY(-2px); }
   #pw-grid .btn:active, .pw-filter .btn:active{ transform:scale(.96); }
   @media(prefers-reduced-motion:reduce){ .pw-kpi, .pw-filter, #pw-grid .pw-card, tbody.pw-in tr{ animation:none !important; } }
+
+  .pj-kpis{ display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:14px; }
+  .pj-kpi{ background:var(--cream); border:1px solid var(--border); border-radius:12px; padding:14px 16px; display:flex; flex-direction:column; gap:2px; animation:pwUp .45s ease backwards; }
+  .pj-kpi:nth-child(2){ animation-delay:.06s; } .pj-kpi:nth-child(3){ animation-delay:.12s; } .pj-kpi:nth-child(4){ animation-delay:.18s; }
+  .pj-kpi span{ font-size:12.5px; font-weight:700; color:var(--muted); }
+  .pj-kpi b{ font-size:22px; }
+  .pj-kpi small{ font-size:12px; color:var(--muted); font-weight:600; }
+  .pj-kpi-bar{ height:6px; margin-top:6px; border-radius:4px; background:var(--border); overflow:hidden; }
+  .pj-kpi-bar i{ display:block; height:100%; border-radius:4px; animation:pjGrow .9s cubic-bezier(.2,.8,.2,1) backwards; }
+  @keyframes pjGrow{ from{ width:0; } }
+  .pj-pct{ font-size:11.5px; font-weight:700; opacity:.75; white-space:nowrap; }
+  @media(prefers-reduced-motion:reduce){ .pj-kpi, .pj-kpi-bar i{ animation:none !important; } }
 </style>
 </head>
 <body>
@@ -10182,6 +10194,24 @@ function pjRenderPage(){
   pjRenderTabBody();
 }
 function pjSwitchTab(tab){ PJSTATE.tab = tab; pjRenderPage(); }
+// 2026-12-28: نسبة التكلفة ونسبة الربح — الاتنين من الإيراد
+function pjPct_(x, rev){ return rev > 0 ? (Math.round(x / rev * 1000) / 10) + '%' : ''; }
+function pjPctLine_(x, rev, label){
+  return rev > 0 && x !== null && x !== undefined ? `<div class="pj-pct"><bdi dir="ltr">${pjPct_(Number(x), Number(rev))}</bdi> ${label}</div>` : '';
+}
+function pjKpis_(list){
+  const ok = list.filter(r => r.rev > 0 && r.net !== null && r.net !== undefined); // اللي ليه إيراد وتكلفة بس، عشان النسب تبقى مظبوطة
+  if (!ok.length) return '';
+  const rev = ok.reduce((t, r) => t + Number(r.rev), 0), net = ok.reduce((t, r) => t + Number(r.net), 0), cost = rev - net;
+  const losing = ok.filter(r => r.net < 0).length, color = net >= 0 ? 'var(--green)' : 'var(--red)';
+  const card = (label, val, sub, c, width) => `<div class="pj-kpi"><span>${label}</span><b style="${c ? 'color:' + c : ''}">${val}</b><small>${sub}</small>${width === undefined ? '' : `<div class="pj-kpi-bar"><i style="width:${Math.max(0, Math.min(100, width))}%;background:${c || 'var(--gold)'}"></i></div>`}</div>`;
+  return `<div class="pj-kpis">
+    ${card('الإيرادات', fmt(rev) + ' ج', ok.length + ' مشروع' + (ok.length < list.length ? ' (من ' + list.length + ')' : ''))}
+    ${card('التكلفة', fmt(cost) + ' ج', '<bdi dir="ltr">' + pjPct_(cost, rev) + '</bdi> من الإيراد', 'var(--gold)', cost / rev * 100)}
+    ${card('صافي الربح', '<bdi dir="ltr">' + fmt(net) + '</bdi> ج', '<bdi dir="ltr">' + pjPct_(net, rev) + '</bdi> نسبة الربح', color, net / rev * 100)}
+    ${card('مشاريع خسرانة', losing, losing ? 'محتاجة مراجعة' : 'مفيش خسارة', losing ? 'var(--red)' : 'var(--green)')}
+  </div>`;
+}
 function pjRenderTabBody(){
   const body = document.getElementById('pjTabBody'); if (!body) return;
   if (PJSTATE.tab === 'archived') {
@@ -10206,7 +10236,14 @@ function pjRenderTabBody(){
     });
     const v = x => x === null || x === undefined ? '—' : fmt(x) + ' ج';
     const netCell = x => x === null || x === undefined ? '—' : `<b style="color:${x >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(x)} ج</b>`;
+    const kpiRows = rows.map(r => {
+      const t = _pjSnapFull_(r.s) ? r.s : r.calc;
+      if (!t) return { rev: null, net: null };
+      if (r.lp && r.lp.rev > 0) return { rev: r.lp.rev, net: r.lp.rev - (Number(t.total) || 0) };
+      return { rev: Number(t.revenue) || 0, net: t.net === null || t.net === undefined ? null : Number(t.net) };
+    });
     body.innerHTML = rows.length ? `
+      ${pjKpis_(kpiRows)}
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">الأرقام دي آخر حالة للمشروع وقت ما اتأرشف. نصيب الثابتة والعامة لسه محسوب في الشهور اللي اشتغل فيها. دوس على المشروع تشوف ساعاته شهر بشهر.</div>
       <div class="tbl-wrap"><table><thead><tr><th>المشروع</th><th>اتأرشف</th><th>الساعات</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون</th><th>ثابتة وعامة</th><th>إجمالي التكلفة</th><th>الإيرادات</th><th>صافي الربح</th><th>ملاحظات</th><th></th><th>راجعت</th></tr></thead>
       <tbody>${rows.map(r => {
@@ -10224,9 +10261,9 @@ function pjRenderTabBody(){
           <td class="row-clickable" title="تفاصيل المصاريف" onclick="showProjectExpensesModal_('${qEscJs(r.name)}')">${v(exp)}</td>
           <td>${t && t.debt ? `<span style="color:var(--red);">${fmt(t.debt)} ج</span>` : '—'}</td>
           <td class="row-clickable" onclick="fxShowProjectModal('${qEscJs(r.name)}')">${r.share ? fmt(r.share) + ' ج' : '—'}</td>
-          <td><b>${t ? v(t.total) : '—'}</b></td>
+          <td><b>${t ? v(t.total) : '—'}</b>${t ? pjPctLine_(t.total, rv, 'من الإيراد') : ''}</td>
           <td class="row-clickable" title="تفاصيل الإيرادات" onclick="showProjectRevenueModal_('${qEscJs(r.name)}')">${v(rev)}</td>
-          <td>${t ? netCell(t.net) : '—'}</td>
+          <td>${t ? netCell(t.net) + pjPctLine_(net, rv, 'ربح') : '—'}</td>
           ${pjNoteCell_(r.name)}
           <td style="text-align:left;"><button class="btn btn-sm btn-outline" onclick="pjUnarchive('${qEscJs(r.name)}')">♻️ إلغاء الأرشفة</button></td>
           <td><input type="checkbox" aria-label="تمت المراجعة" class="pj-check" ${(PJSTATE.reviews || {})[String(r.name).trim()] ? 'checked' : ''} data-rev="${rv === null ? '' : rv}" data-net="${net === null ? '' : net}" onchange="pjToggleReview_('${qEscJs(r.name)}', this)"></td>
@@ -10258,6 +10295,7 @@ function pjRenderTabBody(){
   const netCell = v => v === null || v === undefined ? '—' : `<b style="color:${v >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(v)} ج</b>`;
   body.innerHTML = PJSTATE.active.length ? `
     ${fx ? '' : `<div class="msg err" style="display:block;margin-bottom:8px;">⚠️ الديون والمصاريف الثابتة متحملتش، فصافي الربح المعروض أعلى من الحقيقي. متراجعش دلوقتي. <button class="btn btn-sm btn-outline" onclick="renderProjectsPage(_navToken)">حاول تاني</button></div>`}
+    ${fx ? pjKpis_(rowsData) : ''}
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">إجمالي التكلفة = عمالة المشروع + مصاريف المشروع + ديون المشروع (الباقي) + نصيبه من الثابتة والعامة (موزعة شهريًا بنسبة ساعات الشغل). دوس على أي رقم تشوف تفاصيله، أو على اسم المشروع للتفاصيل كلها.</div>
     <div class="tbl-wrap"><table><thead><tr>
       <th>المشروع</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون المشروع</th><th>ثابتة وعامة (نصيب)</th><th>إجمالي التكلفة</th>
@@ -10272,9 +10310,9 @@ function pjRenderTabBody(){
         <td class="row-clickable" title="تفاصيل المصاريف" onclick="showProjectExpensesModal_('${pj}')">${fmt(r.exp)} ج</td>
         ${fx ? `<td class="row-clickable" title="تفاصيل الديون" onclick="fxShowProjectDebtsModal('${pj}')">${r.debt ? `<span style="color:var(--red);">${fmt(r.debt)} ج</span>` : '—'}</td>
         <td class="row-clickable" title="النصيب شهر بشهر" onclick="fxShowProjectModal('${pj}')">${r.share ? fmt(r.share) + ' ج<div style="font-size:11px;color:var(--muted);">' + fxPct(r.a.pctOfCost) + ' من التكلفة</div>' : '—'}</td>` : `<td>—</td><td>—</td>`}
-        <td class="row-clickable" title="التفاصيل كلها" onclick="showProjectDetailModal('${pj}')"><b>${fmt(r.total)} ج</b></td>
+        <td class="row-clickable" title="التفاصيل كلها" onclick="showProjectDetailModal('${pj}')"><b>${fmt(r.total)} ج</b>${pjPctLine_(r.total, r.rev, 'من الإيراد')}</td>
         <td class="row-clickable" title="تفاصيل وتعديل الإيرادات" onclick="showProjectRevenueModal_('${pj}')">${r.rev === null ? '—' : fmt(r.rev) + ' ج'}</td>
-        <td>${netCell(r.net)}</td>
+        <td>${netCell(r.net)}${pjPctLine_(r.net, r.rev, 'ربح')}</td>
         ${pjNoteCell_(p.project)}
         <td style="text-align:left;white-space:nowrap;">
           <button class="btn btn-sm btn-outline" title="إعادة تسمية" onclick="pjOpenRenameModal_('${pj}')">✏️ تعديل</button>
