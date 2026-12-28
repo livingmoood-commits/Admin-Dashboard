@@ -15024,9 +15024,9 @@ function qTot(r){ return qNum(r.qty) * qNum(r.price); }
 function qGrand(){ return QSTATE.rows.reduce((s,r) => s + qTot(r), 0); }
 function qDiscountAmt(){
   const sub = qGrand(); let amt = qNum(QSTATE.discount && QSTATE.discount.amount);
-  if (amt < 0) amt = 0; if (amt > sub) amt = sub; return amt;
+  if (amt > sub) amt = sub; if (amt < 0) amt = 0; return amt;
 }
-function qNetTotal(){ return Math.max(0, qGrand() - qDiscountAmt()); }
+function qNetTotal(){ return qGrand() - qDiscountAmt(); }
 function qAddRow(n){
   const count = Math.max(1, parseInt(n, 10) || 1);
   for (let i = 0; i < count; i++) QSTATE.rows.push(qNewRow());
@@ -15097,7 +15097,7 @@ function qSetDiscount(field, value){
     QSTATE.discount.percent = p;
     QSTATE.discount.amount = sub > 0 ? Math.ceil(sub * p / 100) : 0;
   } else {
-    let a = v; if (a < 0) a = 0; if (a > sub) a = sub;
+    let a = v; if (a > sub) a = sub; if (a < 0) a = 0;
     QSTATE.discount.amount = a;
     QSTATE.discount.percent = sub > 0 ? Math.ceil((a / sub) * 100) : 0;
   }
@@ -15117,11 +15117,11 @@ function qRefreshTotals(){
   const sub = qGrand(), dAmt = qDiscountAmt(), p = (QSTATE.discount && QSTATE.discount.percent) || 0;
   const summary = document.getElementById('q-dc-summary');
   if (summary) summary.style.display = dAmt > 0 ? 'block' : 'none';
-  const subEl = document.getElementById('q-dc-subtotal'); if (subEl) subEl.textContent = fmt(sub) + ' جنيه';
+  const subEl = document.getElementById('q-dc-subtotal'); if (subEl) subEl.textContent = '\u200E' + fmt(sub) + ' جنيه';
   const pLbl = document.getElementById('q-dc-percent-lbl'); if (pLbl) pLbl.textContent = 'الخصم (' + fmt(p) + '%)';
   const dEl = document.getElementById('q-dc-discount-val'); if (dEl) dEl.textContent = '- ' + fmt(dAmt) + ' جنيه';
-  const netEl = document.getElementById('q-dc-net'); if (netEl) netEl.textContent = fmt(qNetTotal()) + ' جنيه';
-  const grandEl = document.getElementById('q-grand-total'); if (grandEl) grandEl.textContent = fmt(qNetTotal()) + ' جنيه';
+  const netEl = document.getElementById('q-dc-net'); if (netEl) netEl.textContent = '\u200E' + fmt(qNetTotal()) + ' جنيه';
+  const grandEl = document.getElementById('q-grand-total'); if (grandEl) grandEl.textContent = '\u200E' + fmt(qNetTotal()) + ' جنيه';
 }
 
 function qRenderRows(){
@@ -15142,7 +15142,7 @@ function qRenderRows(){
           <button type="button" class="btn btn-sm" title="زود 1" onmousedown="event.preventDefault();" onclick="qStepQty(${r._id},1)" style="padding:6px 11px;">+</button>
         </div>
       </td>
-      <td data-label="السعر"><input autocomplete="off" type="text" class="ltr-num" inputmode="numeric" value="${r.price}" oninput="qSetNumField(${r._id},'price',this.value)" onkeypress="return /[0-9.]/.test(event.key)"></td>
+      <td data-label="السعر"><input autocomplete="off" type="text" class="ltr-num" inputmode="text" value="${r.price}" oninput="qSetNumField(${r._id},'price',this.value)" onkeypress="return /[0-9.-]/.test(event.key)"></td>
       <td data-label="الإجمالي" class="num-cell" data-qty-total="${r._id}">${fmt(qTot(r))}</td>
       <td data-label="ملاحظات"><textarea placeholder="ملاحظة..." oninput="qSetField(${r._id},'notes',this.value)">${qEsc(r.notes)}</textarea></td>
       <td data-label="" style="white-space:nowrap;">
@@ -15519,7 +15519,7 @@ async function qSendMailNow(){
   inputEl.style.borderColor = '';
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!to || !emailRegex.test(to)) { inputEl.style.borderColor = '#c0392b'; show('err', '⚠ من فضلك اكتب إيميل صحيح'); inputEl.focus(); return; }
-  const hasValidRow = QSTATE.rows.some(r => (r.description && r.description.trim()) || qNum(r.price) > 0);
+  const hasValidRow = QSTATE.rows.some(r => (r.description && r.description.trim()) || qNum(r.price) !== 0);
   if (!hasValidRow) { show('err', '⚠ الكوتيشن فاضي، من فضلك أضف بنود قبل الإرسال'); return; }
   if (!QSTATE.customer || (!QSTATE.customer.engineer && !QSTATE.customer.address)) { show('err', '⚠ بيانات العميل ناقصة، رجّع وعدّل قبل الإرسال'); return; }
   const btn = document.getElementById('qMailSendBtn'); btn.disabled = true; show('ok', '⏳ جاري الإرسال...');
