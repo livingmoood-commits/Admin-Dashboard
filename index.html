@@ -9877,9 +9877,9 @@ async function showProjectExpensesModal_(project){
 // ⚠️ إضافة 2026-10-10 ("لما أدوس على الإيرادات تتفتح وأعدل فيها"): الإيرادات من مصدرين —
 // (1) متابعة صرف المشاريع (للعرض بس، بتتعدل من هناك) (2) إيرادات التكاليف (سطور بتتضاف/تتعدل/تتمسح هنا)
 // الرقم اللي بيتحسب: متابعة الصرف لو فيها إيراد، وإلا إيرادات التكاليف.
-let REVM = { project: '', entries: [], editId: null, cashWeeks: [], cashTotal: 0 };
+let REVM = { project: '', entries: [], editId: null, weeks: [], cashTotal: 0, expense: 0 };
 async function showProjectRevenueModal_(project){
-  REVM = { project, entries: [], editId: null, cashWeeks: [], cashTotal: 0 };
+  REVM = { project, entries: [], editId: null, weeks: [], cashTotal: 0, expense: 0 };
   openCardModal(`<div class="cd-head"><h3>إيرادات ${qEsc(project)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div><div class="loading-row">جاري التحميل...</div>`);
   document.getElementById('cardDetailBody').classList.add('cd-wide');
   await revmLoad_();
@@ -9891,43 +9891,132 @@ async function revmLoad_(){
       apiGet('getProjectExpensesDetail', { name: REVM.project }).catch(() => ({ weeks: [], revenue: 0 }))
     ]);
     REVM.entries = rev.entries || [];
-    REVM.cashWeeks = (cash.weeks || []).filter(w => Number(w.weekRevenue) > 0);
+    REVM.weeks = cash.weeks || [];
+    REVM.expense = Number(cash.expense) || 0;
     REVM.cashTotal = Number(cash.revenue) || 0;
     revmRender_();
   } catch (err) { openCardModal(`<div class="cd-head"><h3>إيرادات ${qEsc(REVM.project)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div><div class="msg err" style="display:block;">خطأ: ${qEsc(err.message || err)}</div>`); }
 }
+// 2026-12-28: شكل جديد + بحث وفلتر تاريخ وإجماليات. الفلتر بيعيد رسم النتايج بس (مش الفورم) عشان الكتابة متتقطعش
+function revmIso_(v){
+  const t = String(v || '').trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); // يوم/شهر/سنة
+  return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : '';
+}
+function revmNorm_(v){
+  return String(v == null ? '' : v).toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/,/g, '').trim();
+}
+function revmFilter_(){ return REVM.f || (REVM.f = { q: '', from: '', to: '' }); }
+function revmInRange_(date){
+  const f = revmFilter_();
+  if (!f.from && !f.to) return true;
+  const d = revmIso_(date);
+  return !!d && (!f.from || d >= f.from) && (!f.to || d <= f.to);
+}
+function revmSet_(key, val){ revmFilter_()[key] = val; revmResults_(); }
+function revmQuick_(kind){
+  const f = revmFilter_(), now = new Date();
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  if (kind === 'month') { f.from = iso(new Date(now.getFullYear(), now.getMonth(), 1)); f.to = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0)); }
+  else if (kind === 'prev') { f.from = iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)); f.to = iso(new Date(now.getFullYear(), now.getMonth(), 0)); }
+  else { f.q = ''; f.from = ''; f.to = ''; document.getElementById('revmQ').value = ''; }
+  document.getElementById('revmFrom').value = f.from;
+  document.getElementById('revmTo').value = f.to;
+  revmResults_();
+}
 function revmRender_(){
-  const R = REVM;
+  const R = REVM, f = revmFilter_();
   const costsTotal = R.entries.reduce((t, e) => t + (Number(e.amount) || 0), 0);
   const used = R.cashTotal > 0 ? 'cash' : 'costs';
   const ed = R.editId ? R.entries.find(e => String(e.id) === String(R.editId)) : null;
   openCardModal(`
     <div class="cd-head"><h3>إيرادات ${qEsc(R.project)} — ${fmt(used === 'cash' ? R.cashTotal : costsTotal)} ج</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
-    <div class="msg" style="display:block;font-size:12.5px;margin-bottom:10px;">${used === 'cash' ? 'الرقم المحسوب = إيرادات متابعة صرف المشاريع (' + fmt(R.cashTotal) + ' ج). إيرادات التكاليف تحت للعلم — مش بتتجمع عليها.' : 'مفيش إيرادات في متابعة صرف المشاريع — الرقم المحسوب = إيرادات التكاليف تحت.'}</div>
-    <div class="grid2" style="gap:14px;">
-      <div>
-        <h4 style="margin:0 0 6px;">إيرادات التكاليف (${fmt(costsTotal)} ج) — تقدر تعدّل</h4>
-        <form onsubmit="event.preventDefault();revmSave_()" style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px;padding:8px;border:1px dashed var(--gold);border-radius:9px;">
-          <div class="field" style="margin:0;"><label>التاريخ</label><input type="date" id="revmDate" value="${qEsc(ed ? ed.date : todayStr())}"></div>
-          <div class="field" style="margin:0;flex:1;min-width:140px;"><label>الوصف</label><input id="revmDesc" autocomplete="off" value="${qEsc(ed ? ed.desc : '')}" placeholder="مثال: دفعة من العميل"></div>
-          <div class="field" style="margin:0;width:110px;"><label>المبلغ</label><input id="revmAmt" type="number" value="${ed ? qEsc(String(ed.amount)) : ''}"></div>
-          <button type="submit" class="btn btn-primary btn-sm" id="revmBtn">${ed ? 'حفظ التعديل' : '+ إضافة'}</button>
-          ${ed ? `<button type="button" class="btn btn-outline btn-sm" onclick="REVM.editId=null;revmRender_()">إلغاء</button>` : ''}
-        </form>
-        <div class="msg" id="revmMsg"></div>
-        ${R.entries.length ? `<div class="tbl-wrap" style="max-height:340px;overflow-y:auto;"><table><thead><tr><th>التاريخ</th><th>الوصف</th><th>المبلغ</th><th></th></tr></thead><tbody>
-          ${R.entries.map(e => `<tr style="${String(e.id) === String(R.editId) ? 'background:#fbeecb;' : ''}"><td>${qEsc(e.date)}</td><td>${qEsc(e.desc)}</td><td><b>${fmt(e.amount)} ج</b></td>
-            <td style="white-space:nowrap;"><button type="button" class="btn btn-sm btn-outline" onclick="REVM.editId='${qEscJs(String(e.id))}';revmRender_()">✏️ تعديل</button>
-            <button type="button" class="btn btn-sm btn-danger" onclick="revmDelete_('${qEscJs(String(e.id))}')">حذف</button></td></tr>`).join('')}
-        </tbody></table></div>` : '<div class="empty">مفيش إيرادات مسجلة في التكاليف</div>'}
-      </div>
-      <div>
-        <h4 style="margin:0 0 6px;">إيرادات متابعة صرف المشاريع (${fmt(R.cashTotal)} ج) — للعرض</h4>
-        <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px;">بتتسجل وتتعدل من شيت المشروع في متابعة صرف المشاريع / الخزنة.</div>
-        ${R.cashWeeks.length ? `<div class="tbl-wrap" style="max-height:340px;overflow-y:auto;"><table><thead><tr><th>الأسبوع</th><th>الإيراد</th></tr></thead><tbody>${R.cashWeeks.map(w => `<tr><td>${qEsc(w.label)}</td><td><b>${fmt(w.weekRevenue)} ج</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">مفيش تفصيل أسبوعي للإيرادات</div>'}
-      </div>
-    </div>`);
+    <div style="font-size:12px;color:var(--muted);margin-bottom:12px;">${used === 'cash' ? 'الرقم المحسوب من متابعة صرف المشاريع. إيرادات التكاليف للعلم بس ومش بتتجمع عليه.' : 'مفيش إيرادات في متابعة صرف المشاريع — الرقم المحسوب من إيرادات التكاليف.'}</div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;padding:10px 12px;background:var(--cream);border:1px solid var(--border);border-radius:10px;margin-bottom:12px;">
+      <div class="field" style="margin:0;flex:1;min-width:180px;"><label>بحث</label><input id="revmQ" type="search" autocomplete="off" value="${qEsc(f.q)}" placeholder="وصف، مبلغ، أو أسبوع" oninput="revmSet_('q',this.value)"></div>
+      <div class="field" style="margin:0;width:150px;"><label>من تاريخ</label><input id="revmFrom" type="date" value="${qEsc(f.from)}" onchange="revmSet_('from',this.value)"></div>
+      <div class="field" style="margin:0;width:150px;"><label>إلى تاريخ</label><input id="revmTo" type="date" value="${qEsc(f.to)}" onchange="revmSet_('to',this.value)"></div>
+      <button type="button" class="btn btn-outline btn-sm" onclick="revmQuick_('month')">الشهر ده</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="revmQuick_('prev')">الشهر اللي فات</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="revmQuick_('clear')">مسح</button>
+    </div>
+
+    <div id="revmKpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px;"></div>
+
+    <h4 style="margin:0 0 6px;">متابعة صرف المشاريع — أسبوع بأسبوع</h4>
+    <div id="revmWeeks" style="margin-bottom:18px;"></div>
+
+    <h4 style="margin:0 0 6px;">إيرادات التكاليف — تقدر تعدّل</h4>
+    <form onsubmit="event.preventDefault();revmSave_()" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px;padding:10px;border:1px dashed var(--gold);border-radius:10px;">
+      <div class="field" style="margin:0;width:150px;"><label>التاريخ</label><input type="date" id="revmDate" value="${qEsc(ed ? ed.date : todayStr())}"></div>
+      <div class="field" style="margin:0;flex:1;min-width:180px;"><label>الوصف</label><input id="revmDesc" autocomplete="off" value="${qEsc(ed ? ed.desc : '')}" placeholder="مثال: دفعة من العميل"></div>
+      <div class="field" style="margin:0;width:140px;"><label>المبلغ</label><input id="revmAmt" type="number" value="${ed ? qEsc(String(ed.amount)) : ''}"></div>
+      <button type="submit" class="btn btn-primary btn-sm" id="revmBtn">${ed ? 'حفظ التعديل' : '+ إضافة'}</button>
+      ${ed ? `<button type="button" class="btn btn-outline btn-sm" onclick="REVM.editId=null;revmRender_()">إلغاء</button>` : ''}
+    </form>
+    <div class="msg" id="revmMsg"></div>
+    <div id="revmCosts"></div>`);
   document.getElementById('cardDetailBody').classList.add('cd-wide');
+  revmResults_();
+}
+function revmResults_(){
+  const R = REVM, f = revmFilter_(), q = revmNorm_(f.q);
+  const filtering = !!(q || f.from || f.to);
+  const sum = (list, key) => list.reduce((t, x) => t + (Number(x[key]) || 0), 0);
+  const hit = (...vals) => !q || vals.some(v => revmNorm_(v).includes(q));
+
+  const weeks = (R.weeks || []).map(w => {
+    const byLabel = q && hit(w.label);
+    const items = w.items.filter(it => revmInRange_(it.date) && (byLabel || hit(it.desc, it.amount, it.date)));
+    const dates = w.items.map(it => revmIso_(it.date)).filter(Boolean).sort();
+    const period = dates.length ? (dates[0] === dates[dates.length - 1] ? dates[0] : dates[0] + ' ← ' + dates[dates.length - 1]) : '—';
+    const show = !filtering || items.length > 0 || (byLabel && !f.from && !f.to);
+    return Object.assign({}, w, { items, period, show, spent: sum(items, 'amount') });
+  }).filter(w => w.show);
+
+  const costs = R.entries.filter(e => revmInRange_(e.date) && hit(e.desc, e.amount, e.date));
+  const spent = sum(weeks, 'spent'), costsSum = sum(costs, 'amount');
+  const revenue = R.cashTotal > 0 ? R.cashTotal : sum(R.entries, 'amount');
+  const remaining = revenue - (R.expense || 0);
+
+  const kpi = (label, val, color) => `<div style="background:var(--cream);border:1px solid var(--border);border-radius:10px;padding:10px 12px;text-align:center;">
+    <div style="font-size:11.5px;color:var(--muted);font-weight:700;">${label}</div>
+    <div style="font-size:19px;font-weight:800;${color ? 'color:' + color + ';' : ''}">${fmt(val)} ج</div></div>`;
+  document.getElementById('revmKpis').innerHTML =
+    kpi('إيراد المشروع', revenue) +
+    kpi(filtering ? 'المصاريف المطابقة' : 'إجمالي المصاريف', filtering ? spent : (R.expense || spent), 'var(--red)') +
+    kpi('المتبقي من الإيراد', remaining, remaining >= 0 ? 'var(--green)' : 'var(--red)') +
+    kpi(filtering ? 'إيرادات التكاليف المطابقة' : 'إيرادات التكاليف', costsSum);
+
+  // إيراد الأسبوع في الشيت بيشمل المرحّل من اللي قبله، فعشان كده مبيتجمعش
+  document.getElementById('revmWeeks').innerHTML = weeks.length ? `
+    <div class="tbl-wrap" style="max-height:360px;overflow-y:auto;"><table>
+      <thead><tr><th>الأسبوع</th><th>الفترة</th><th>المتاح في الأسبوع</th><th>${filtering ? 'المصروف المطابق' : 'المصروف'}</th><th>المتبقي</th></tr></thead>
+      <tbody>${weeks.map((w, i) => {
+        const net = (Number(w.weekRevenue) || 0) - (Number(w.weekExpense) || 0);
+        return `<tr class="row-clickable" onclick="const r=document.getElementById('revmW${i}');r.style.display=r.style.display==='none'?'':'none';">
+          <td><b>${qEsc(w.label)}</b> <span style="color:var(--muted);">▾</span></td><td style="font-size:12px;color:var(--muted);">${qEsc(w.period)}</td>
+          <td>${fmt(w.weekRevenue)} ج</td><td><b>${fmt(w.spent)} ج</b></td>
+          <td style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'};">${fmt(net)} ج</td></tr>
+        <tr id="revmW${i}" style="display:${filtering ? '' : 'none'};"><td colspan="5" style="background:var(--cream);">
+          ${w.items.length ? w.items.map(it => `<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 8px;border-bottom:1px solid var(--border);font-size:12.5px;">
+            <span style="width:100px;color:var(--muted);">${qEsc(it.date || '')}</span><span style="flex:1;text-align:start;">${qEsc(it.desc)}</span><b>${fmt(it.amount)} ج</b></div>`).join('') : '<div class="empty" style="padding:6px;">مفيش بنود</div>'}
+        </td></tr>`;
+      }).join('')}
+        <tr><td colspan="3"><b>الإجمالي (${weeks.length} أسبوع)</b></td><td><b>${fmt(spent)} ج</b></td><td></td></tr>
+      </tbody></table></div>` : `<div class="empty">${filtering ? 'مفيش نتايج مطابقة' : 'مفيش أسابيع متسجلة'}</div>`;
+
+  document.getElementById('revmCosts').innerHTML = costs.length ? `
+    <div class="tbl-wrap" style="max-height:300px;overflow-y:auto;"><table><thead><tr><th>التاريخ</th><th>الوصف</th><th>المبلغ</th><th></th></tr></thead><tbody>
+      ${costs.map(e => `<tr style="${String(e.id) === String(R.editId) ? 'background:var(--cream);' : ''}"><td>${qEsc(e.date)}</td><td>${qEsc(e.desc)}</td><td><b>${fmt(e.amount)} ج</b></td>
+        <td style="white-space:nowrap;"><button type="button" class="btn btn-sm btn-outline" onclick="REVM.editId='${qEscJs(String(e.id))}';revmRender_()">✏️ تعديل</button>
+        <button type="button" class="btn btn-sm btn-danger" onclick="revmDelete_('${qEscJs(String(e.id))}')">حذف</button></td></tr>`).join('')}
+      <tr><td colspan="2"><b>الإجمالي (${costs.length})</b></td><td><b>${fmt(costsSum)} ج</b></td><td></td></tr>
+    </tbody></table></div>` : `<div class="empty">${filtering && R.entries.length ? 'مفيش نتايج مطابقة' : 'مفيش إيرادات مسجلة في التكاليف'}</div>`;
 }
 async function revmSave_(){
   const msg = document.getElementById('revmMsg'), btn = document.getElementById('revmBtn');
@@ -20010,4 +20099,4 @@ async function matHistDoDelete(usageId){
 })();
 </script>
 </body>
-</html>
+</html>س
