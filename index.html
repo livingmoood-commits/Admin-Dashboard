@@ -7757,6 +7757,9 @@ async function renderPayDeposits(token){
         .pd-nums div{background:var(--cream);border-radius:12px;padding:10px 14px;}
         .pd-nums span{display:block;font-size:11.5px;color:var(--muted);font-weight:700;}
         .pd-nums b{font-size:18px;}
+        input.pd-amt{width:110px;font-family:inherit;font-weight:800;font-size:inherit;color:inherit;background:transparent;border:1px dashed var(--border);border-radius:8px;padding:3px 8px;text-align:center;}
+        input.pd-amt:focus{border:1px solid var(--gold-dim);background:#fff;color:#222;outline:none;}
+        .pd-nums input.pd-amt{width:150px;font-size:18px;}
         .pd-link{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0;font-size:13px;font-weight:700;}
         .pd-link select{padding:8px;border:1px solid var(--border);border-radius:8px;min-width:190px;}
         .pd-link.need{border:1px dashed var(--gold-dim);border-radius:12px;padding:12px 14px;}
@@ -7813,6 +7816,8 @@ function pdSuggest_(rec){
 // مشروع الدفعة: اللي اتحدد لها هي، ولو مفيش يبقى مشروع السجل
 function pdEff_(rec, r){ return String(r.project || rec.project || '').trim(); }
 function pdNoProject_(rec){ return rec.rows.length ? rec.rows.some(r => !pdEff_(rec, r)) : !rec.project; }
+// اسم المشروع للمقارنة: من غير فرق بين حروف كبيرة وصغيرة (El sa7el = El Sa7el)
+function pdKey_(p){ return String(p || '').trim().toLowerCase(); }
 // كل دفعة بتتقابل مع إيداع واحد بنفس المبلغ في نفس المشروع (الأولوية لنفس التاريخ)
 function pdMatch_(d){
   const free = d.deposits.map(m => ({ ...m, used: false })), ok = new Set(d.ok);
@@ -7827,12 +7832,19 @@ function pdMatch_(d){
   [true, false].forEach(sameDay => d.records.forEach(rec => rec.rows.forEach(r => {
     const pj = pdEff_(rec, r);
     if (r.dep || !pj) return;
-    const m = free.find(x => !x.used && String(x.project).trim() === pj && Math.abs(x.amount - r.amount) < 0.01 && (!sameDay || x.date === pdISO_(r.date)));
+    const m = free.find(x => !x.used && pdKey_(x.project) === pdKey_(pj) && Math.abs(x.amount - r.amount) < 0.01 && (!sameDay || x.date === pdISO_(r.date)));
     if (m) { m.used = true; r.dep = m; }
   })));
+  // نفس المشروع ونفس التاريخ والمبلغ مختلف: يتربطوا ويظهر الفرق (الأقرب في المبلغ الأول)
+  const near = [];
+  d.records.forEach(rec => rec.rows.forEach(r => {
+    const pj = pdKey_(pdEff_(rec, r));
+    if (!r.dep && pj) free.forEach(m => { if (!m.used && pdKey_(m.project) === pj && m.date === pdISO_(r.date)) near.push({ r, m, gap: Math.abs(m.amount - r.amount) }); });
+  }));
+  near.sort((a, b) => a.gap - b.gap).forEach(x => { if (!x.r.dep && !x.m.used) { x.m.used = true; x.r.dep = x.m; } });
   d.records.forEach(rec => {
-    rec.rows.forEach(r => r.state = !pdEff_(rec, r) ? 'none' : r.dep ? 'match' : ok.has(r.key) ? 'ok' : 'miss');
-    rec.miss = rec.rows.filter(r => r.state === 'miss').length;
+    rec.rows.forEach(r => r.state = !pdEff_(rec, r) ? 'none' : r.dep && Math.abs(r.dep.amount - r.amount) < 0.01 ? 'match' : ok.has(r.key) ? 'ok' : r.dep ? 'diff' : 'miss');
+    rec.miss = rec.rows.filter(r => r.state === 'miss' || r.state === 'diff').length;
   });
   return free.filter(x => !x.used);
 }
@@ -7910,16 +7922,17 @@ function pdDrawDetail_(){
   if (!rec) { box.innerHTML = '<div class="empty">اختار سجل من القايمة</div>'; return; }
   const keep = box.querySelector('.tbl-wrap-scroll'), scroll = keep ? keep.scrollTop : 0;
   const pjs = new Set(rec.rows.map(r => pdEff_(rec, r)).concat(String(rec.project || '').trim()).filter(Boolean));
+  const pjKeys = new Set(Array.from(pjs, pdKey_));
   const paid = pdSum_(rec.rows), linked = pjs.size > 0, guess = linked ? '' : pdSuggest_(rec);
   const tag = { match: '✔ مطابقة', ok: '✔ تمت المراجعة', miss: '⚠️ مش في الإيداعات' };
-  const extra = PD.extra.filter(m => pjs.has(String(m.project).trim()));
+  const extra = PD.extra.filter(m => pjKeys.has(pdKey_(m.project)));
   const sub = t => `<div style="font-size:11px;color:var(--muted);">${qEsc(String(t))}</div>`;
   box.innerHTML = `
     <div class="pd-head"><h2>${qEsc(rec.name)}</h2>
       <div style="display:flex;gap:8px;"><button class="btn btn-sm btn-primary" onclick="pdOpenForm_(${i})">+ دفعة</button>
       <button class="btn btn-sm btn-outline" onclick="pdArchive_(${i})">${rec.archived ? '♻️ رجّعه' : '📦 أرشفة'}</button></div></div>
     <div class="pd-nums">
-      <div><span>الإجمالي</span><b>${fmt(rec.total)} ج</b></div>
+      <div><span>الإجمالي ✎</span><input class="pd-amt" inputmode="decimal" aria-label="إجمالي السجل" title="دوس وعدّل، وبعدين Enter" value="${fmt(rec.total)}" onkeydown="if(event.key==='Enter')this.blur()" onchange="pdSetTotal_(${i},this)"> <b>ج</b></div>
       <div><span>المدفوع</span><b style="color:var(--green);">${fmt(paid)} ج</b></div>
       <div><span>الباقي</span><b style="color:${rec.total - paid > 0.01 ? 'var(--red)' : 'var(--green)'};">${fmt(rec.total - paid)} ج</b></div>
     </div>
@@ -7930,15 +7943,41 @@ function pdDrawDetail_(){
     </div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th></tr></thead>
-      <tbody>${rec.rows.map((r, k) => `<tr class="${r.state === 'miss' ? 'pd-miss' : ''}">
-        <td>${qEsc(pdDay_(r.date))}</td><td>${qEsc(r.name)}${r.method ? sub(r.method) : ''}</td><td><b>${fmt(r.amount)} ج</b></td>
+      <tbody>${rec.rows.map((r, k) => `<tr class="${r.state === 'miss' || r.state === 'diff' ? 'pd-miss' : ''}">
+        <td>${qEsc(pdDay_(r.date))}</td><td>${qEsc(r.name)}${r.method ? sub(r.method) : ''}</td><td style="white-space:nowrap;"><input class="pd-amt" inputmode="decimal" aria-label="مبلغ الدفعة" title="دوس وعدّل، وبعدين Enter" value="${fmt(r.amount)}" onkeydown="if(event.key==='Enter')this.blur()" onchange="pdSetAmount_(${i},${k},this)"> <b>ج</b></td>
         <td>${pdPair_(r.project, `pdSetPay_(${i},${k},this.value)`, { label: 'مشروع الدفعة', column: true, empty: rec.project ? 'زي السجل (' + rec.project + ')' : '' })}</td>
         ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}` : '—'}</td>
-        <td>${tag[r.state]}${r.state === 'miss' ? `<br><button class="btn btn-sm btn-outline" onclick="pdAct_('setPayFlag',{key:PD.data.records[${i}].rows[${k}].key,on:true})">تمت المراجعة</button>` : ''}</td>` : ''}
+        <td>${r.state === 'diff' ? `<b style="color:var(--red);">⚠️ فيه مشكلة: الإيداع ${r.dep.amount < r.amount ? 'أقل' : 'أكتر'} بـ ${fmt(Math.abs(r.amount - r.dep.amount))} ج</b>` : tag[r.state]}${r.state === 'miss' || r.state === 'diff' ? `<br><button class="btn btn-sm btn-outline" onclick="pdAct_('setPayFlag',{key:PD.data.records[${i}].rows[${k}].key,on:true})">تمت المراجعة</button>` : ''}</td>` : ''}
         <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k})">حذف</button></td></tr>`).join('')}
       ${extra.map(m => `<tr class="pd-extra"><td>—</td><td>مفيش دفعة مقابلة</td><td>—</td><td>${pdDepSelect_(m)}</td><td class="pd-sep">${qEsc(pdDay_(m.date))}</td><td><b>${fmt(m.amount)} ج</b>${sub(m.desc)}</td><td>إيداع زيادة</td><td></td></tr>`).join('')}
-      ${rec.rows.length || extra.length ? '' : `<tr><td colspan="${linked ? 8 : 5}">مفيش دفعات لسه</td></tr>`}</tbody></table></div>`;
+      ${rec.rows.length || extra.length ? '' : `<tr><td colspan="${linked ? 8 : 5}">مفيش دفعات لسه</td></tr>`}</tbody>${rec.rows.length || extra.length ? pdTotals_(rec, extra, paid, linked) : ''}</table></div>`;
   if (scroll) { const t = box.querySelector('.tbl-wrap-scroll'); if (t) t.scrollTop = scroll; }
+}
+// قراءة رقم مكتوب بفواصل أو بأرقام عربي
+function pdNum_(v){
+  const s = String(v).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/٫/g, '.').replace(/[,٬\s]|ج/g, '');
+  return /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+}
+// تعديل المبلغ من الجدول مباشرة
+async function pdSetAmount_(i, k, el){
+  const rec = PD.data.records[i], r = rec.rows[k], amount = pdNum_(el.value);
+  if (!(amount > 0)) { showToast('اكتب مبلغ أكبر من صفر', 'error'); el.value = fmt(r.amount); return; }
+  if (Math.abs(amount - r.amount) < 0.001) { el.value = fmt(r.amount); return; }
+  el.disabled = true;
+  await pdAct_('updatePayment', { ...pdRowRef_(rec, k), amount, date: r.date, name: r.name, method: r.method });
+}
+async function pdSetTotal_(i, el){
+  const rec = PD.data.records[i], total = pdNum_(el.value);
+  if (!(total > 0)) { showToast('اكتب مبلغ أكبر من صفر', 'error'); el.value = fmt(rec.total); return; }
+  if (Math.abs(total - rec.total) < 0.001) { el.value = fmt(rec.total); return; }
+  el.disabled = true;
+  await pdAct_('setPayTotal', { customer: rec.name, total });
+}
+// صف الإجمالي: دفعات الناحية دي وإيداعات الناحية التانية (المقابلة + الزيادة)
+function pdTotals_(rec, extra, paid, linked){
+  const dep = pdSum_(rec.rows.filter(r => r.dep).map(r => r.dep).concat(extra)), diff = paid - dep;
+  const same = Math.abs(diff) < 0.01;
+  return `<tfoot><tr style="background:var(--cream);font-weight:800;font-size:14px;"><td colspan="2">الإجمالي</td><td><b>${fmt(paid)} ج</b></td><td></td>${linked ? `<td class="pd-sep">الإجمالي</td><td><b>${fmt(dep)} ج</b></td><td style="color:${same ? 'var(--green)' : 'var(--red)'};">${same ? '✔ مطابق' : '⚠️ الفرق ' + fmt(Math.abs(diff)) + ' ج'}</td>` : ''}<td></td></tr></tfoot>`;
 }
 /* ---- معاينة المشروع قبل الربط: مفيش حاجة بتتحفظ غير بالتأكيد ---- */
 let PDP = null;
@@ -7949,14 +7988,19 @@ function pdPreview_(i, project){
   pdDrawDetail_(); // الخانة ترجع زي ما كانت لحد ما تأكد
   const taken = new Map();
   d.records.forEach(o => { if (o !== rec) o.rows.forEach(r => { if (r.dep) taken.set(r.dep.dk, o.name); }); });
-  const mine = d.deposits.filter(m => String(m.project || '').trim() === project);
+  const mine = d.deposits.filter(m => pdKey_(m.project) === pdKey_(project));
   const free = mine.filter(m => !taken.has(m.dk)), used = new Set(), match = new Map();
-  const rows = rec.rows.filter(r => !r.project || r.project === project);
+  const rows = rec.rows.filter(r => !r.project || pdKey_(r.project) === pdKey_(project));
   [true, false].forEach(sameDay => rows.forEach(r => {
     if (match.has(r)) return;
     const m = free.find(x => !used.has(x) && Math.abs(x.amount - r.amount) < 0.01 && (!sameDay || x.date === pdISO_(r.date)));
     if (m) { used.add(m); match.set(r, m); }
   }));
+  rows.forEach(r => {
+    if (match.has(r)) return;
+    const m = free.filter(x => !used.has(x) && x.date === pdISO_(r.date)).sort((a, b) => Math.abs(a.amount - r.amount) - Math.abs(b.amount - r.amount))[0];
+    if (m) { used.add(m); match.set(r, m); }
+  });
   const sub = t => `<div style="font-size:11px;color:var(--muted);">${qEsc(String(t))}</div>`;
   const dep = m => `<b>${fmt(m.amount)} ج</b> — ${qEsc(pdDay_(m.date))}${sub(m.desc)}`;
   const rest = mine.filter(m => !used.has(m));
@@ -7965,7 +8009,7 @@ function pdPreview_(i, project){
     <div style="font-weight:700;font-size:13px;margin-bottom:10px;">سجل: ${qEsc(rec.name)}<br>
       دفعات ليها إيداع: <span style="color:var(--green);">${match.size} من ${rows.length}</span> — إيداعات المشروع كلها: ${fmt(pdSum_(mine))} ج — دفعات السجل: ${fmt(pdSum_(rows))} ج</div>
     <div class="tbl-wrap"><table><thead><tr><th>دفعة العميل</th><th>إيداع المشروع المقابل</th></tr></thead>
-      <tbody>${rows.map(r => `<tr class="${match.has(r) ? '' : 'pd-miss'}"><td><b>${fmt(r.amount)} ج</b> — ${qEsc(pdDay_(r.date))}${sub(r.name)}</td><td>${match.has(r) ? '✔ ' + dep(match.get(r)) : 'مفيش إيداع بنفس المبلغ'}</td></tr>`).join('')}
+      <tbody>${rows.map(r => `<tr class="${match.has(r) && Math.abs(match.get(r).amount - r.amount) < 0.01 ? '' : 'pd-miss'}"><td><b>${fmt(r.amount)} ج</b> — ${qEsc(pdDay_(r.date))}${sub(r.name)}</td><td>${match.has(r) ? (Math.abs(match.get(r).amount - r.amount) < 0.01 ? '✔ ' : '⚠️ المبلغ مختلف: ') + dep(match.get(r)) : 'مفيش إيداع بنفس المبلغ'}</td></tr>`).join('')}
       ${rest.map(m => `<tr class="pd-extra"><td>${taken.has(m.dk) ? 'محسوب على: ' + qEsc(taken.get(m.dk)) : 'مفيش دفعة'}</td><td>${dep(m)}</td></tr>`).join('')}
       ${rows.length || rest.length ? '' : '<tr><td colspan="2">مفيش دفعات ولا إيداعات</td></tr>'}</tbody></table></div>
     ${mine.length ? '' : '<div class="msg err" style="display:block;">المشروع ده مفيش عليه أي إيداعات.</div>'}
@@ -7985,6 +8029,7 @@ async function pdAct_(action, body){
     const res = await apiPost(action, body);
     if (!res || res.error) throw new Error((res && res.error) || 'مفيش رد');
     await pdReload_();
+    if (action === 'updatePayment' || action === 'setPayTotal') showToast('✔ اتحفظ');
   } catch (err) { showToast('متحفظتش: ' + (err.message || err), 'error'); pdDraw_(); }
 }
 async function pdArchive_(i){
