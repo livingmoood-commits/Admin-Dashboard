@@ -1429,6 +1429,7 @@
     <button data-page="costs"><span class="icon">&#128176;</span><span class="label">التكاليف</span></button>
     <div class="sep"></div>
     <button data-page="treasury"><span class="icon">&#128176;</span><span class="label">الخزنة (Cash Flow)</span></button>
+    <button data-page="payDeposits"><span class="icon">&#128184;</span><span class="label">دفعات وإيداعات</span></button>
     <button data-page="dailyExpenses" data-exp-group="1"><span class="icon">&#128221;</span><span class="label">مصاريف</span></button>
     <button data-page="projectsPage"><span class="icon">&#127959;</span><span class="label">المشاريع</span></button>
     <button data-page="projectSpend"><span class="icon">&#128202;</span><span class="label">مصاريف المشاريع</span></button>
@@ -3593,6 +3594,7 @@ const PAGES = {
   dashboard:    { title:'نظرة عامة', sub:'ملخص شامل لكل حاجة في المصنع', render: renderDashboard },
   payroll:      { title:'مرتبات', sub:'كشف حضور الشهر بالظبط زي الشيت — عدّل أي خلية وهتتسجل في الشيت الحقيقي مباشرة', render: renderPayroll },
   treasury:     { title:'الخزنة — Cash Flow', sub:'الرصيد الحالي، الداخل والخارج، الإيداعات والمصاريف', render: renderTreasury },
+  payDeposits:  { title:'دفعات وإيداعات', sub:'دفعات العملاء جنب الإيداعات المقابلة — إضافة وتعديل ومراجعة', render: renderPayDeposits },
   dailyExpenses:{ title:'مصاريف يومية', sub:'سجّل كل مصاريف اليوم سطر سطر — بتتسجل في شيت اليوم بتاعك مباشرة', render: renderDailyExpenses },
   costs:        { title:'التكاليف', sub:'خامات + عمالة + إيرادات — تابين جنب بعض لكل مشروع', render: renderCosts },
   fixedExp:     { title:'المصاريف الثابتة', sub:'إيجار / كهرباء / إلخ — وطريقة توزيعها على المشاريع', render: renderFixedExp },
@@ -7615,7 +7617,7 @@ function renderTreasuryMovesTab(){
         <div id="movesBox"></div>
       </div>
       <div class="panel">
-        <h3>دفعات وإيداعات</h3>
+        <h3>الإيداعات (شيت "ايداعات" — قراءة فقط)</h3>
         <div id="depositsBox"></div>
       </div>
     `;
@@ -7701,19 +7703,61 @@ function renderTreasuryMoves(moves){
       <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="editTreasuryMove('${m.id}')">تعديل</button>
       <button class="btn btn-sm btn-danger" onclick="deleteTreasuryMoveConfirm('${m.id}')">حذف</button></td></tr>`).join('')}</tbody></table></div>`;
 }
-/* شيت "ايداعات" منفصل عن شيت "الخزنة" — قراءة فقط، من غير أي أزرار تعديل/حذف
- * لأن الشيت ده مصدره سكريبت تاني بره الداشبورد ده. */
-let PD = { data: null, open: {}, showArch: false };
-async function renderDepositsBox(){
+/* شيت "ايداعات" في الخزنة — عرض للقراءة بس */
+function renderDepositsBox(){
   const box = document.getElementById('depositsBox'); if (!box) return;
-  if (!PD.data) box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
+  if (!_deposits.length){ box.innerHTML = '<div class="empty">مفيش إيداعات مسجلة</div>'; return; }
+  const total = _deposits.reduce((s, m) => s + (Number(m.amount) || 0), 0);
+  box.innerHTML = `<div style="font-size:13px;font-weight:700;color:var(--muted);margin-bottom:10px;">إجمالي الإيداعات في الشيت: ${fmt(total)} ج</div>
+    <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th></tr></thead>
+    <tbody>${_deposits.map(m => `<tr><td>${qEsc(m.date)}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td style="color:var(--green);">${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ═══════════════ صفحة "دفعات وإيداعات" ═══════════════ */
+let PD = { data: null, sel: '', filter: 'all', q: '', extra: [] };
+let PDF = null; // فورم الدفعة المفتوح
+const pdSum_ = a => a.reduce((t, x) => t + (Number(x.amount) || 0), 0);
+const pdDay_ = s => /^\d{4}-\d{2}-\d{2}/.test(String(s)) ? pToEnGB(String(s).slice(0, 10)) : String(s || '');
+const pdISO_ = s => { const m = String(s || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : String(s || '').slice(0, 10); };
+
+async function renderPayDeposits(token){
   try {
     const d = await apiGet('getPayDeposits');
+    if (isStaleNav(token)) return;
     if (!d || d.error || !d.records) throw new Error((d && d.error) || 'ملف السيرفر الجديد لسه متنشرش');
-    PD.data = d; pdDraw_();
-  } catch (err) { box.innerHTML = `<div class="msg err" style="display:block;">خطأ: ${qEsc(err.message || err)}</div>`; }
+    PD.data = d;
+    document.getElementById('content').innerHTML = `
+      <style>
+        .pd-grid{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start;}
+        .pd-grid > .panel{margin:0;min-width:0;}
+        #pdFilters{flex-wrap:wrap;}
+        #pdFilters .step{flex:1 0 30%;}
+        .pd-list{max-height:65vh;overflow-y:auto;}
+        .pd-item{display:block;width:100%;text-align:right;font-family:inherit;background:none;color:inherit;border:1px solid var(--border);border-radius:10px;padding:9px 11px;margin-bottom:7px;cursor:pointer;}
+        .pd-item.active{border-color:var(--gold-dim);background:var(--cream);}
+        .pd-item small{display:block;color:var(--muted);margin-top:3px;}
+        .pd-sep{border-right:3px solid var(--border);}
+        tr.pd-miss td{background:rgba(198,40,40,.14);}
+        tr.pd-extra td{background:rgba(230,160,0,.14);}
+        @media (max-width:900px){ .pd-grid{grid-template-columns:1fr;} .pd-list{max-height:260px;} }
+      </style>
+      <div class="cards" id="pdCards"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+        <button class="btn btn-primary" onclick="pdOpenForm_()">+ دفعة جديدة</button>
+        <button class="btn btn-outline" onclick="goTo('debtors')">إنشاء سجل عميل جديد (Payment Statements)</button>
+      </div>
+      <div class="pd-grid">
+        <div class="panel">
+          <input type="search" id="pdSearch" placeholder="ابحث باسم العميل أو المشروع..." autocomplete="off" value="${qEsc(PD.q)}" oninput="PD.q=this.value;pdDrawList_()" style="width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;margin-bottom:10px;">
+          <div class="q-steps p-filter-tabs" id="pdFilters"></div>
+          <div class="pd-list" id="pdList"></div>
+        </div>
+        <div class="panel" id="pdDetail"></div>
+      </div>`;
+    pdDraw_();
+  } catch (err) { if (!isStaleNav(token)) showError(err); }
 }
-// كل دفعة بتتقابل مع إيداع واحد بنفس المبلغ في نفس المشروع
+// كل دفعة بتتقابل مع إيداع واحد بنفس المبلغ في نفس المشروع (الأولوية لنفس التاريخ)
 function pdMatch_(d){
   const free = d.deposits.map(m => ({ ...m, used: false })), ok = new Set(d.ok);
   d.records.forEach(rec => {
@@ -7721,47 +7765,178 @@ function pdMatch_(d){
     rec.rows.forEach(r => {
       const k = r.date + '|' + r.amount; seen[k] = (seen[k] || 0) + 1;
       r.key = 'pdOk:' + rec.name + '|' + k + '|' + seen[k];
-      const m = rec.project && free.find(x => !x.used && String(x.project).trim() === rec.project.trim() && Math.abs(x.amount - r.amount) < 0.01);
-      if (m) m.used = true;
-      r.state = !rec.project ? 'none' : m ? 'match' : ok.has(r.key) ? 'ok' : 'miss';
+      r.dep = null;
     });
+  });
+  [true, false].forEach(sameDay => d.records.forEach(rec => rec.rows.forEach(r => {
+    if (r.dep || !rec.project) return;
+    const m = free.find(x => !x.used && String(x.project).trim() === rec.project.trim() && Math.abs(x.amount - r.amount) < 0.01 && (!sameDay || x.date === pdISO_(r.date)));
+    if (m) { m.used = true; r.dep = m; }
+  })));
+  d.records.forEach(rec => {
+    rec.rows.forEach(r => r.state = !rec.project ? 'none' : r.dep ? 'match' : ok.has(r.key) ? 'ok' : 'miss');
+    rec.miss = rec.rows.filter(r => r.state === 'miss').length;
   });
   return free.filter(x => !x.used);
 }
 function pdDraw_(){
-  const box = document.getElementById('depositsBox'), d = PD.data; if (!box || !d) return;
-  const extra = pdMatch_(d), sum = a => a.reduce((t, x) => t + (Number(x.amount) || 0), 0);
-  const list = d.records.map((rec, i) => ({ rec, i, miss: rec.rows.filter(r => r.state === 'miss').length }))
-    .filter(x => x.rec.archived === PD.showArch).sort((a, b) => (!b.rec.project - !a.rec.project) || (b.miss - a.miss));
-  const tag = { match: '✔ موجودة في الإيداعات', ok: '✔ تمت المراجعة', none: 'اختار المشروع', miss: '⚠️ مش موجودة في الإيداعات' };
+  const d = PD.data; if (!d || !document.getElementById('pdCards')) return;
+  PD.extra = pdMatch_(d);
+  const payments = pdSum_(d.records.flatMap(r => r.rows)), deposits = pdSum_(d.deposits);
+  const left = d.records.reduce((t, r) => t + Math.max(0, r.total - pdSum_(r.rows)), 0);
+  document.getElementById('pdCards').innerHTML = `
+    <div class="card"><div class="label">إجمالي الدفعات</div><div class="value">${fmt(payments)} ج</div></div>
+    <div class="card"><div class="label">إجمالي الإيداعات</div><div class="value green">${fmt(deposits)} ج</div></div>
+    <div class="card"><div class="label">الفرق</div><div class="value ${Math.abs(payments - deposits) < 0.01 ? 'green' : 'red'}">${fmt(payments - deposits)} ج</div></div>
+    <div class="card"><div class="label">الباقي لينا برا</div><div class="value red">${fmt(left)} ج</div></div>`;
+  pdDrawList_(); pdDrawDetail_();
+}
+function pdVisible_(){
+  const q = PD.q.trim().toLowerCase();
+  return PD.data.records.filter(r => (PD.filter === 'arch' ? r.archived : !r.archived)
+      && (PD.filter !== 'diff' || r.miss) && (PD.filter !== 'none' || !r.project)
+      && (!q || (r.name + ' ' + r.project).toLowerCase().includes(q)))
+    .sort((a, b) => b.miss - a.miss);
+}
+function pdDrawList_(){
+  const all = PD.data.records, act = all.filter(r => !r.archived);
+  const tabs = [['all', 'النشطة', act.length], ['diff', 'فيها فرق', act.filter(r => r.miss).length], ['none', 'من غير مشروع', act.filter(r => !r.project).length], ['arch', 'الأرشيف', all.length - act.length], ['extra', 'إيداعات ملهاش دفعة', PD.extra.length]];
+  document.getElementById('pdFilters').innerHTML = tabs.map(([k, t, n]) => `<div class="step ${PD.filter === k ? 'active' : ''}" onclick="PD.filter='${k}';PD.sel='';pdDrawList_();pdDrawDetail_()">${t} (${n})</div>`).join('');
+  const list = PD.filter === 'extra' ? [] : pdVisible_();
+  if (PD.filter !== 'extra' && !list.some(r => r.name === PD.sel)) PD.sel = list.length ? list[0].name : '';
+  document.getElementById('pdList').innerHTML = list.map(r => `<button type="button" class="pd-item ${r.name === PD.sel ? 'active' : ''}" onclick="PD.sel=PD.data.records[${all.indexOf(r)}].name;pdDrawList_();pdDrawDetail_()">
+      <b>${qEsc(r.name)}</b>${r.miss ? ` <span style="color:var(--red);font-weight:800;">⚠️ ${r.miss}</span>` : ''}
+      <small>${qEsc(r.project || 'من غير مشروع')} — ${fmt(pdSum_(r.rows))} من ${fmt(r.total)} ج</small></button>`).join('')
+    || (PD.filter === 'extra' ? '' : '<div class="empty">مفيش سجلات هنا</div>');
+}
+function pdDepTable_(list){
+  return `<div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th></tr></thead>
+    <tbody>${list.map(m => `<tr><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td>${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div>`;
+}
+function pdDrawDetail_(){
+  const box = document.getElementById('pdDetail'), d = PD.data; if (!box || !d) return;
+  if (PD.filter === 'extra') { box.innerHTML = `<h3>إيداعات ملهاش دفعة — ${fmt(pdSum_(PD.extra))} ج</h3>${PD.extra.length ? pdDepTable_(PD.extra) : '<div class="empty">كل الإيداعات ليها دفعات</div>'}`; return; }
+  const i = d.records.findIndex(r => r.name === PD.sel), rec = d.records[i];
+  if (!rec) { box.innerHTML = '<div class="empty">اختار سجل من القايمة</div>'; return; }
+  const paid = pdSum_(rec.rows), tag = { match: '✔ مطابقة', ok: '✔ تمت المراجعة', none: '—', miss: '⚠️ مش في الإيداعات' };
+  const extra = rec.project ? PD.extra.filter(m => String(m.project).trim() === rec.project.trim()) : [];
   box.innerHTML = `
-    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-weight:700;font-size:13px;">
-      <span>إجمالي الدفعات: ${fmt(sum(d.records.flatMap(r => r.rows)))} ج</span><span>إجمالي الإيداعات: ${fmt(sum(d.deposits))} ج</span>
-      <button class="btn btn-sm btn-outline" onclick="PD.showArch=!PD.showArch;pdDraw_()">${PD.showArch ? '← السجلات النشطة' : 'الأرشيف (' + d.records.filter(r => r.archived).length + ')'}</button>
+    <h3>${qEsc(rec.name)}</h3>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+      <select aria-label="المشروع" style="padding:8px;border:1px solid var(--border);border-radius:8px;" onchange="pdAct_('setPayProject',{name:PD.data.records[${i}].name,project:this.value})"><option value="">— اختار المشروع —</option>${d.projects.concat(rec.project && !d.projects.includes(rec.project) ? [rec.project] : []).map(p => `<option value="${qEsc(p)}" ${p === rec.project ? 'selected' : ''}>${qEsc(p)}</option>`).join('')}</select>
+      <button class="btn btn-sm btn-primary" onclick="pdOpenForm_(${i})">+ دفعة</button>
+      <button class="btn btn-sm btn-outline" onclick="pdArchive_(${i})">${rec.archived ? '♻️ رجّعه' : '📦 أرشفة'}</button>
+      <span style="font-weight:700;font-size:13px;">الإجمالي ${fmt(rec.total)} — المدفوع ${fmt(paid)} — الباقي ${fmt(rec.total - paid)} ج</span>
     </div>
-    ${list.map(({ rec, i, miss }) => `<details ${PD.open[rec.name] ? 'open' : ''} ontoggle="PD.open[PD.data.records[${i}].name]=this.open" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;">
-      <summary style="cursor:pointer;"><b>${qEsc(rec.name)}</b> — ${qEsc(rec.project || 'من غير مشروع')} — المدفوع ${fmt(sum(rec.rows))} من ${fmt(rec.total)} ج ${miss ? `<span style="color:var(--red);font-weight:800;">⚠️ ${miss} فرق</span>` : ''}</summary>
-      <div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;">
-        <select aria-label="المشروع" onchange="pdAct_('setPayProject',{name:PD.data.records[${i}].name,project:this.value})"><option value="">— اختار المشروع —</option>${d.projects.concat(rec.project && !d.projects.includes(rec.project) ? [rec.project] : []).map(p => `<option value="${qEsc(p)}" ${p === rec.project ? 'selected' : ''}>${qEsc(p)}</option>`).join('')}</select>
-        <button class="btn btn-sm btn-outline" onclick="pdArchive_(${i})">${rec.archived ? '♻️ رجّعه' : '📦 أرشفة'}</button>
-      </div>
-      <div class="tbl-wrap"><table><tbody>${rec.rows.map((r, k) => `<tr style="${r.state === 'miss' ? 'background:rgba(198,40,40,.16);' : ''}"><td>${qEsc(r.date)}</td><td>${qEsc(r.name)}</td><td><b>${fmt(r.amount)} ج</b></td><td>${tag[r.state]}${r.state === 'miss' ? ` <button class="btn btn-sm btn-outline" onclick="pdAct_('setPayFlag',{key:PD.data.records[${i}].rows[${k}].key,on:true})">تمت المراجعة</button>` : ''}</td></tr>`).join('') || '<tr><td>مفيش دفعات</td></tr>'}</tbody></table></div>
-    </details>`).join('') || '<div class="empty">مفيش سجلات هنا</div>'}
-    <details style="margin-top:12px;"><summary style="cursor:pointer;font-weight:700;">إيداعات ملهاش دفعة (${extra.length}) — ${fmt(sum(extra))} ج</summary>
-      <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th></tr></thead>
-      <tbody>${extra.map(m => `<tr><td>${qEsc(m.date)}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td>${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div></details>`;
+    <div class="tbl-wrap"><table>
+      <thead><tr><th colspan="3">الدفعة</th><th colspan="2" class="pd-sep">الإيداع المقابل</th><th>الحالة</th><th></th></tr></thead>
+      <tbody>${rec.rows.map((r, k) => `<tr class="${r.state === 'miss' ? 'pd-miss' : ''}">
+        <td>${qEsc(pdDay_(r.date))}</td><td>${qEsc(r.name)}${r.method ? `<div style="font-size:11px;color:var(--muted);">${qEsc(r.method)}</div>` : ''}</td><td><b>${fmt(r.amount)}</b></td>
+        <td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)}</b><div style="font-size:11px;color:var(--muted);">${qEsc(String(r.dep.desc))}</div>` : '—'}</td>
+        <td>${tag[r.state]}${r.state === 'miss' ? `<br><button class="btn btn-sm btn-outline" onclick="pdAct_('setPayFlag',{key:PD.data.records[${i}].rows[${k}].key,on:true})">تمت المراجعة</button>` : ''}</td>
+        <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k})">حذف</button></td></tr>`).join('')}
+      ${extra.map(m => `<tr class="pd-extra"><td colspan="3">مفيش دفعة مقابلة</td><td class="pd-sep">${qEsc(pdDay_(m.date))}</td><td><b>${fmt(m.amount)}</b><div style="font-size:11px;color:var(--muted);">${qEsc(String(m.desc))}</div></td><td>إيداع زيادة</td><td></td></tr>`).join('')}
+      ${rec.rows.length || extra.length ? '' : '<tr><td colspan="7">مفيش دفعات لسه</td></tr>'}</tbody></table></div>`;
+}
+async function pdReload_(){
+  const d = await apiGet('getPayDeposits');
+  if (!d || d.error || !d.records) throw new Error((d && d.error) || 'مفيش رد');
+  PD.data = d; pdDraw_();
 }
 async function pdAct_(action, body){
   try {
     const res = await apiPost(action, body);
     if (!res || res.error) throw new Error((res && res.error) || 'مفيش رد');
-    await renderDepositsBox();
+    await pdReload_();
   } catch (err) { showToast('متحفظتش: ' + (err.message || err), 'error'); pdDraw_(); }
 }
 async function pdArchive_(i){
-  const rec = PD.data.records[i], left = rec.total - rec.rows.reduce((t, r) => t + r.amount, 0);
-  if (!rec.archived && left > 0 && !(await openGenConfirm('السجل ده لسه باقي عليه ' + fmt(left) + ' ج. تأرشفه من المقارنة؟ الباقي هيفضل محسوب في "الباقي لينا برا".', 'أرشفة'))) return;
+  const rec = PD.data.records[i], left = rec.total - pdSum_(rec.rows);
+  if (!rec.archived && left > 0 && !(await openGenConfirm('السجل ده لسه باقي عليه ' + fmt(left) + ' ج. تأرشفه؟ الباقي هيفضل محسوب في "الباقي لينا برا".', 'أرشفة'))) return;
   pdAct_('setPayFlag', { key: 'pdArch:' + rec.name, on: !rec.archived });
+}
+function pdRowRef_(rec, k){ const r = rec.rows[k]; return { customer: rec.name, index: k, payId: r.payId || '', oldAmount: r.amount, oldDate: r.date }; }
+async function pdDelete_(i, k){
+  const rec = PD.data.records[i], r = rec.rows[k];
+  const where = r.payId ? 'هتتمسح من السجل والخزنة والإيداعات.' : 'دي دفعة قديمة: هتتمسح من سجل العميل بس، والخزنة والإيداعات مش هيتغيروا.';
+  if (!(await openGenConfirm('تمسح دفعة ' + fmt(r.amount) + ' ج؟ ' + where, 'حذف الدفعة'))) return;
+  pdAct_('deletePayment', pdRowRef_(rec, k));
+}
+
+/* ---- فورم الدفعة (جديدة / تعديل / تقسيم) ---- */
+function pdOpenForm_(i, k){
+  const rec = i == null ? null : PD.data.records[i], row = k == null ? null : rec.rows[k];
+  PDF = {
+    edit: row ? pdRowRef_(rec, k) : null, split: false,
+    items: [{ customer: rec ? rec.name : '', project: rec ? rec.project : '', amount: row ? row.amount : '' }],
+    total: '', date: row ? pdISO_(row.date) : todayStr(), name: row ? row.name : '', method: row ? row.method : ''
+  };
+  pdDrawForm_();
+}
+function pdRec_(name){ return PD.data.records.find(r => r.name === name); }
+function pdDrawForm_(){
+  const d = PD.data, style = 'width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;';
+  const items = PDF.items.map((it, n) => {
+    const rec = pdRec_(it.customer), fixed = rec && rec.project;
+    return `<div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px;">
+      <div class="field"><label>سجل العميل</label><select style="${style}" ${PDF.edit ? 'disabled' : ''} onchange="pdPick_(${n},this.value)"><option value="">— اختار —</option>${d.records.filter(r => !r.archived || r.name === it.customer).map(r => `<option value="${qEsc(r.name)}" ${r.name === it.customer ? 'selected' : ''}>${qEsc(r.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>المشروع</label><select style="${style}" ${PDF.edit || fixed ? 'disabled' : ''} onchange="PDF.items[${n}].project=this.value"><option value="">— اختار المشروع —</option>${d.projects.concat(it.project && !d.projects.includes(it.project) ? [it.project] : []).map(p => `<option value="${qEsc(p)}" ${p === it.project ? 'selected' : ''}>${qEsc(p)}</option>`).join('')}</select></div>
+      <div class="field" style="margin:0;"><label>المبلغ (ج)</label><input type="number" min="0" step="any" style="${style}" value="${it.amount}" oninput="PDF.items[${n}].amount=this.value;pdSplitNote_()"></div>
+      ${PDF.split && PDF.items.length > 2 ? `<button type="button" class="btn btn-sm btn-danger" style="margin-top:8px;" onclick="PDF.items.splice(${n},1);pdDrawForm_()">شيل الجزء ده</button>` : ''}
+    </div>`;
+  }).join('');
+  openCardModal(`
+    <div class="cd-head"><h3>${PDF.edit ? 'تعديل دفعة' : 'دفعة جديدة'}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
+    ${PDF.edit && !PDF.edit.payId ? '<div class="adv-filter-count">دفعة قديمة: التعديل في سجل العميل بس، من غير الخزنة والإيداعات.</div>' : ''}
+    ${PDF.split ? `<div class="field"><label>المبلغ الكلي المستلم</label><input type="number" min="0" step="any" style="${style}" value="${PDF.total}" oninput="PDF.total=this.value;pdSplitNote_()"></div>` : ''}
+    ${items}
+    <div id="pdSplitNote" style="font-weight:700;font-size:13px;margin-bottom:10px;"></div>
+    ${PDF.edit ? '' : `<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;"><button type="button" class="btn btn-sm btn-outline" onclick="pdToggleSplit_()">${PDF.split ? 'إلغاء التقسيم' : '✂️ تقسيم على أكتر من سجل'}</button>${PDF.split ? `<button type="button" class="btn btn-sm btn-outline" onclick="PDF.items.push({customer:'',project:'',amount:''});pdDrawForm_()">+ جزء كمان</button>` : ''}</div>`}
+    <div class="field"><label>التاريخ</label><input type="date" style="${style}" value="${PDF.date}" onchange="PDF.date=this.value"></div>
+    <div class="field"><label>اسم الدفعة (اختياري)</label><input autocomplete="off" style="${style}" value="${qEsc(PDF.name)}" oninput="PDF.name=this.value" placeholder="دفعة ٢"></div>
+    <div class="field"><label>طريقة الدفع (اختياري)</label><input autocomplete="off" style="${style}" value="${qEsc(PDF.method)}" oninput="PDF.method=this.value" placeholder="كاش / تحويل"></div>
+    <div class="msg" id="pdMsg"></div>
+    <button type="button" class="btn btn-primary" id="pdSaveBtn" onclick="pdSave_()">💾 حفظ الدفعة</button>`);
+  pdSplitNote_();
+}
+function pdPick_(n, name){ const rec = pdRec_(name); PDF.items[n].customer = name; PDF.items[n].project = rec ? rec.project : ''; pdDrawForm_(); }
+function pdToggleSplit_(){
+  PDF.split = !PDF.split;
+  if (PDF.split) { PDF.total = PDF.items[0].amount; PDF.items.push({ customer: '', project: '', amount: '' }); }
+  else PDF.items.length = 1;
+  pdDrawForm_();
+}
+function pdSplitNote_(){
+  const el = document.getElementById('pdSplitNote'); if (!el) return;
+  if (!PDF.split) { el.textContent = ''; return; }
+  const rest = (Number(PDF.total) || 0) - pdSum_(PDF.items);
+  el.textContent = Math.abs(rest) < 0.01 ? '✔ المجموع مطابق' : (rest > 0 ? 'لسه متوزعش: ' : 'التوزيع زيادة: ') + fmt(Math.abs(rest)) + ' ج';
+  el.style.color = Math.abs(rest) < 0.01 ? 'var(--green)' : 'var(--red)';
+}
+async function pdSave_(){
+  const msg = document.getElementById('pdMsg'), btn = document.getElementById('pdSaveBtn');
+  const fail = t => { msg.className = 'msg err'; msg.style.display = 'block'; msg.textContent = t; };
+  for (const it of PDF.items) {
+    if (!it.customer) return fail('اختار سجل العميل');
+    if (!(Number(it.amount) > 0)) return fail('المبلغ لازم يكون أكبر من صفر');
+    if (!it.project && !(PDF.edit && !PDF.edit.payId)) return fail('اختار المشروع');
+  }
+  if (!PDF.date) return fail('اختار التاريخ');
+  if (PDF.split && Math.abs((Number(PDF.total) || 0) - pdSum_(PDF.items)) >= 0.01) return fail('مجموع الأجزاء لازم يساوي المبلغ الكلي');
+  const common = { date: pToEnGB(PDF.date), name: PDF.name.trim(), method: PDF.method.trim() };
+  btn.disabled = true; btn.textContent = 'جاري الحفظ...';
+  try {
+    const res = PDF.edit
+      ? await apiPost('updatePayment', { ...PDF.edit, ...common, amount: Number(PDF.items[0].amount) })
+      : await apiPost('addClientPayment', { items: PDF.items.map(it => ({ customer: it.customer, project: it.project, amount: Number(it.amount) })), ...common });
+    if (!res || res.error) throw new Error((res && res.error) || 'مفيش رد من السيرفر');
+    closeCardModal(); showToast('✔ اتحفظت');
+    PD.sel = PDF.items[0].customer;
+    await pdReload_();
+  } catch (err) {
+    if (btn.isConnected) { fail('خطأ: ' + (err.message || err)); btn.disabled = false; btn.textContent = '💾 حفظ الدفعة'; }
+    else showToast('خطأ: ' + (err.message || err), 'error');
+  }
 }
 function editTreasuryMove(id){
   const m = _treasuryMoves.find(x => String(x.id) === String(id));
