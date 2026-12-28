@@ -7615,7 +7615,7 @@ function renderTreasuryMovesTab(){
         <div id="movesBox"></div>
       </div>
       <div class="panel">
-        <h3>الإيداعات (شيت "ايداعات" — قراءة فقط)</h3>
+        <h3>دفعات وإيداعات</h3>
         <div id="depositsBox"></div>
       </div>
     `;
@@ -7703,16 +7703,65 @@ function renderTreasuryMoves(moves){
 }
 /* شيت "ايداعات" منفصل عن شيت "الخزنة" — قراءة فقط، من غير أي أزرار تعديل/حذف
  * لأن الشيت ده مصدره سكريبت تاني بره الداشبورد ده. */
-function renderDepositsBox(){
-  const box = document.getElementById('depositsBox');
-  if (!box) return;
-  const deposits = _deposits || [];
-  if (!deposits.length){ box.innerHTML = '<div class="empty">مفيش إيداعات مسجلة في الشيت ده</div>'; return; }
-  const total = deposits.reduce((s,m)=>s+(Number(m.amount)||0),0);
+let PD = { data: null, open: {}, showArch: false };
+async function renderDepositsBox(){
+  const box = document.getElementById('depositsBox'); if (!box) return;
+  if (!PD.data) box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
+  try {
+    const d = await apiGet('getPayDeposits');
+    if (!d || d.error || !d.records) throw new Error((d && d.error) || 'ملف السيرفر الجديد لسه متنشرش');
+    PD.data = d; pdDraw_();
+  } catch (err) { box.innerHTML = `<div class="msg err" style="display:block;">خطأ: ${qEsc(err.message || err)}</div>`; }
+}
+// كل دفعة بتتقابل مع إيداع واحد بنفس المبلغ في نفس المشروع
+function pdMatch_(d){
+  const free = d.deposits.map(m => ({ ...m, used: false })), ok = new Set(d.ok);
+  d.records.forEach(rec => {
+    const seen = {};
+    rec.rows.forEach(r => {
+      const k = r.date + '|' + r.amount; seen[k] = (seen[k] || 0) + 1;
+      r.key = 'pdOk:' + rec.name + '|' + k + '|' + seen[k];
+      const m = rec.project && free.find(x => !x.used && String(x.project).trim() === rec.project.trim() && Math.abs(x.amount - r.amount) < 0.01);
+      if (m) m.used = true;
+      r.state = !rec.project ? 'none' : m ? 'match' : ok.has(r.key) ? 'ok' : 'miss';
+    });
+  });
+  return free.filter(x => !x.used);
+}
+function pdDraw_(){
+  const box = document.getElementById('depositsBox'), d = PD.data; if (!box || !d) return;
+  const extra = pdMatch_(d), sum = a => a.reduce((t, x) => t + (Number(x.amount) || 0), 0);
+  const list = d.records.map((rec, i) => ({ rec, i, miss: rec.rows.filter(r => r.state === 'miss').length }))
+    .filter(x => x.rec.archived === PD.showArch).sort((a, b) => (!b.rec.project - !a.rec.project) || (b.miss - a.miss));
+  const tag = { match: '✔ موجودة في الإيداعات', ok: '✔ تمت المراجعة', none: 'اختار المشروع', miss: '⚠️ مش موجودة في الإيداعات' };
   box.innerHTML = `
-    <div style="margin-bottom:10px;font-size:13px;color:var(--muted);font-weight:700;">إجمالي الإيداعات في الشيت: <span style="color:var(--green);">${fmt(total)} ج</span></div>
-    <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th></tr></thead>
-    <tbody>${deposits.map(m=>`<tr><td>${m.date}</td><td>${m.desc}</td><td>${m.project||'—'}</td><td style="color:var(--green)">${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div>`;
+    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-weight:700;font-size:13px;">
+      <span>إجمالي الدفعات: ${fmt(sum(d.records.flatMap(r => r.rows)))} ج</span><span>إجمالي الإيداعات: ${fmt(sum(d.deposits))} ج</span>
+      <button class="btn btn-sm btn-outline" onclick="PD.showArch=!PD.showArch;pdDraw_()">${PD.showArch ? '← السجلات النشطة' : 'الأرشيف (' + d.records.filter(r => r.archived).length + ')'}</button>
+    </div>
+    ${list.map(({ rec, i, miss }) => `<details ${PD.open[rec.name] ? 'open' : ''} ontoggle="PD.open[PD.data.records[${i}].name]=this.open" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;">
+      <summary style="cursor:pointer;"><b>${qEsc(rec.name)}</b> — ${qEsc(rec.project || 'من غير مشروع')} — المدفوع ${fmt(sum(rec.rows))} من ${fmt(rec.total)} ج ${miss ? `<span style="color:var(--red);font-weight:800;">⚠️ ${miss} فرق</span>` : ''}</summary>
+      <div style="display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;">
+        <select aria-label="المشروع" onchange="pdAct_('setPayProject',{name:PD.data.records[${i}].name,project:this.value})"><option value="">— اختار المشروع —</option>${d.projects.concat(rec.project && !d.projects.includes(rec.project) ? [rec.project] : []).map(p => `<option value="${qEsc(p)}" ${p === rec.project ? 'selected' : ''}>${qEsc(p)}</option>`).join('')}</select>
+        <button class="btn btn-sm btn-outline" onclick="pdArchive_(${i})">${rec.archived ? '♻️ رجّعه' : '📦 أرشفة'}</button>
+      </div>
+      <div class="tbl-wrap"><table><tbody>${rec.rows.map((r, k) => `<tr style="${r.state === 'miss' ? 'background:rgba(198,40,40,.16);' : ''}"><td>${qEsc(r.date)}</td><td>${qEsc(r.name)}</td><td><b>${fmt(r.amount)} ج</b></td><td>${tag[r.state]}${r.state === 'miss' ? ` <button class="btn btn-sm btn-outline" onclick="pdAct_('setPayFlag',{key:PD.data.records[${i}].rows[${k}].key,on:true})">تمت المراجعة</button>` : ''}</td></tr>`).join('') || '<tr><td>مفيش دفعات</td></tr>'}</tbody></table></div>
+    </details>`).join('') || '<div class="empty">مفيش سجلات هنا</div>'}
+    <details style="margin-top:12px;"><summary style="cursor:pointer;font-weight:700;">إيداعات ملهاش دفعة (${extra.length}) — ${fmt(sum(extra))} ج</summary>
+      <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th></tr></thead>
+      <tbody>${extra.map(m => `<tr><td>${qEsc(m.date)}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td>${fmt(m.amount)} ج</td></tr>`).join('')}</tbody></table></div></details>`;
+}
+async function pdAct_(action, body){
+  try {
+    const res = await apiPost(action, body);
+    if (!res || res.error) throw new Error((res && res.error) || 'مفيش رد');
+    await renderDepositsBox();
+  } catch (err) { showToast('متحفظتش: ' + (err.message || err), 'error'); pdDraw_(); }
+}
+async function pdArchive_(i){
+  const rec = PD.data.records[i], left = rec.total - rec.rows.reduce((t, r) => t + r.amount, 0);
+  if (!rec.archived && left > 0 && !(await openGenConfirm('السجل ده لسه باقي عليه ' + fmt(left) + ' ج. تأرشفه من المقارنة؟ الباقي هيفضل محسوب في "الباقي لينا برا".', 'أرشفة'))) return;
+  pdAct_('setPayFlag', { key: 'pdArch:' + rec.name, on: !rec.archived });
 }
 function editTreasuryMove(id){
   const m = _treasuryMoves.find(x => String(x.id) === String(id));
