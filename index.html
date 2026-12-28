@@ -1396,16 +1396,22 @@
   .btn-outline .spinner{ border-color:rgba(184,151,90,.3); border-top-color:var(--gold); margin:0 0 0 6px; }
   .adv-filter-count .mv-tot{ display:inline-block; margin-inline-start:14px; font-weight:800; font-size:13px; }
   @media(pointer:fine){ input[type="date"]::-webkit-calendar-picker-indicator{ opacity:.55; pointer-events:none; } input[type="date"]{ cursor:pointer; } }
-  #lmCal{ position:fixed; z-index:100000; width:272px; padding:10px; direction:rtl; background:#fff; color:#1E1A15; border:1px solid #e7e0d4; border-radius:12px; box-shadow:0 12px 32px rgba(30,26,21,.25); font-family:inherit; }
-  #lmCal .h, #lmCal .f{ display:flex; gap:6px; align-items:center; justify-content:space-between; }
-  #lmCal .g{ display:grid; grid-template-columns:repeat(7,1fr); gap:2px; margin:8px 0; text-align:center; }
-  #lmCal b{ font-size:11px; color:#6B5E4E; }
-  #lmCal button{ all:unset; cursor:pointer; text-align:center; border-radius:7px; padding:6px 0; font-size:12.5px; }
-  #lmCal button:hover{ background:#F3EFEA; }
-  #lmCal button.o{ color:#b5ab9d; } #lmCal button.t{ box-shadow:inset 0 0 0 1px #B8975A; }
-  #lmCal button.s{ background:#B8975A; color:#fff; font-weight:700; } #lmCal button:disabled{ opacity:.25; cursor:default; }
-  #lmCal .h button{ width:28px; font-size:18px; } #lmCal .f button{ padding:6px 12px; font-weight:700; color:#8f7546; }
-  #lmCal select{ border:1px solid #e7e0d4; border-radius:7px; padding:4px; font-family:inherit; font-size:12.5px; background:#fff; color:#1E1A15; }
+  #lmCal{ position:fixed; z-index:100000; width:316px; padding:12px; box-sizing:border-box; direction:rtl; background:#fff; color:#1E1A15; border:1px solid #e7e0d4; border-radius:16px; box-shadow:0 18px 44px rgba(30,26,21,.28); font-family:'Cairo',sans-serif; }
+  #lmCal button{ all:unset; box-sizing:border-box; cursor:pointer; text-align:center; border-radius:9px; font-size:13px; }
+  #lmCal button:hover{ background:#F3EFEA; } #lmCal button:disabled{ opacity:.25; cursor:default; }
+  #lmCal .q{ display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  #lmCal .q button{ padding:7px 0; font-weight:700; background:#F7F3EC; color:#6B5E4E; } #lmCal .q button:hover{ background:#B8975A; color:#fff; }
+  #lmCal .t-in{ width:100%; box-sizing:border-box; margin:8px 0; padding:8px 10px; border:1.5px solid #e7e0d4; border-radius:9px; font:600 13px 'Cairo',sans-serif; color:#1E1A15; background:#fdfcfa; outline:none; text-align:right; }
+  #lmCal .t-in:focus{ border-color:#B8975A; } #lmCal .t-in.bad{ border-color:#c62828; background:#fdecec; }
+  #lmCal .w, #lmCal .g{ display:grid; grid-template-columns:repeat(7,1fr); gap:3px; text-align:center; }
+  #lmCal .w{ padding:0 2px 4px; border-bottom:1px solid #eee6da; font-size:11.5px; font-weight:800; color:#6B5E4E; }
+  #lmCal .sc{ position:relative; height:262px; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:0 2px; }
+  #lmCal .mh{ position:sticky; top:0; z-index:1; background:rgba(255,255,255,.96); padding:8px 4px 5px; font-weight:800; font-size:13.5px; color:#8f7546; text-align:left; }
+  #lmCal .g button{ height:34px; line-height:34px; }
+  #lmCal .g button.t{ box-shadow:inset 0 0 0 1.5px #B8975A; }
+  #lmCal .g button.s{ background:#B8975A; color:#fff; font-weight:800; }
+  #lmCal .yr{ display:flex; align-items:center; justify-content:space-between; margin-top:8px; border-top:1px solid #eee6da; padding-top:8px; font-weight:800; font-size:13px; }
+  #lmCal .yr button{ padding:4px 12px; color:#8f7546; font-weight:800; }
 </style>
 </head>
 <body>
@@ -10041,7 +10047,14 @@ function pjRenderTabBody(){
       const hours = s ? s.hours : Object.values(j.months || {}).reduce((t, v) => t + (Number(v) || 0), 0);
       const share = fx && fx.byProject[name] ? fx.byProject[name].total : (s ? s.share : 0);
       const lp = PJSTATE.archLive && PJSTATE.archLive[name]; // ملخص من السيرفر للمشاريع القديمة اللي ملهاش أرقام محفوظة
-      return { name, s, at: j.at || '', hours, share, months: Object.keys(j.months || {}).sort(), lp };
+      // من غير أرقام محفوظة: بنحسبها من ساعات الأرشيف + المصاريف + الديون + نصيب الثابتة
+      let calc = null;
+      if (!s && lp && lp.labor !== null) {
+        const debt = fx && fx.debtsByProject && fx.debtsByProject[name] ? fx.debtsByProject[name].remaining : 0;
+        const total = lp.labor + (lp.exp || 0) + debt + share;
+        calc = { labor: lp.labor, debt, total, net: lp.rev === null ? null : lp.rev - total };
+      }
+      return { name, s, at: j.at || '', hours: hours || (lp && lp.hours) || 0, share, months: Object.keys(j.months || {}).sort(), lp, calc };
     });
     const v = x => x === null || x === undefined ? '—' : fmt(x) + ' ج';
     const netCell = x => x === null || x === undefined ? '—' : `<b style="color:${x >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(x)} ج</b>`;
@@ -10049,34 +10062,35 @@ function pjRenderTabBody(){
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">الأرقام دي آخر حالة للمشروع وقت ما اتأرشف. نصيب الثابتة والعامة لسه محسوب في الشهور اللي اشتغل فيها. دوس على المشروع تشوف ساعاته شهر بشهر.</div>
       <div class="tbl-wrap"><table><thead><tr><th>المشروع</th><th>اتأرشف</th><th>الساعات</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون</th><th>ثابتة وعامة</th><th>إجمالي التكلفة</th><th>الإيرادات</th><th>صافي الربح</th><th>ملاحظات</th><th></th><th>راجعت</th></tr></thead>
       <tbody>${rows.map(r => {
-        const s = r.s, lp = r.lp;
+        const s = r.s, lp = r.lp, t = s || r.calc; // t = الأرقام المحفوظة، أو المحسوبة دلوقتي
         const exp = s ? s.expenses : (lp ? lp.exp : null), rev = s ? s.revenue : (lp ? lp.rev : null);
-        const net = s && s.net !== null && s.net !== undefined ? Number(s.net) : null;
+        const net = t && t.net !== null && t.net !== undefined ? Number(t.net) : null;
         const rv = rev === null || rev === undefined ? null : Number(rev);
         return `<tr data-pj="${qEsc(r.name)}" class="pj-rv ${pjReviewClass_({ p: { project: r.name }, rev: rv, net })}">
           <td class="row-clickable" onclick="pjShowArchivedDetail('${qEscJs(r.name)}')"><b>${qEsc(r.name)}</b>${r.months.length ? `<div style="font-size:11px;color:var(--muted);">${qEsc(fxMonthLabel(r.months[0]))}${r.months.length > 1 ? ' ← ' + qEsc(fxMonthLabel(r.months[r.months.length - 1])) : ''}</div>` : ''}</td>
           <td style="white-space:nowrap;">${qEsc(r.at || '—')}</td>
           <td>${r.hours ? fmt(r.hours) + ' س' : '—'}</td>
-          <td>${s ? v(s.labor) : '—'}</td>
+          <td>${t ? v(t.labor) : '—'}</td>
           <td class="row-clickable" title="تفاصيل المصاريف" onclick="showProjectExpensesModal_('${qEscJs(r.name)}')">${v(exp)}</td>
-          <td>${s && s.debt ? `<span style="color:var(--red);">${fmt(s.debt)} ج</span>` : '—'}</td>
+          <td>${t && t.debt ? `<span style="color:var(--red);">${fmt(t.debt)} ج</span>` : '—'}</td>
           <td class="row-clickable" onclick="fxShowProjectModal('${qEscJs(r.name)}')">${r.share ? fmt(r.share) + ' ج' : '—'}</td>
-          <td><b>${s ? v(s.total) : '—'}</b></td>
+          <td><b>${t ? v(t.total) : '—'}</b></td>
           <td class="row-clickable" title="تفاصيل الإيرادات" onclick="showProjectRevenueModal_('${qEscJs(r.name)}')">${v(rev)}</td>
-          <td>${s ? netCell(s.net) : '—'}</td>
+          <td>${t ? netCell(t.net) : '—'}</td>
           ${pjNoteCell_(r.name)}
           <td style="text-align:left;"><button class="btn btn-sm btn-outline" onclick="pjUnarchive('${qEscJs(r.name)}')">♻️ إلغاء الأرشفة</button></td>
           <td><input type="checkbox" aria-label="تمت المراجعة" class="pj-check" ${(PJSTATE.reviews || {})[String(r.name).trim()] ? 'checked' : ''} data-rev="${rv === null ? '' : rv}" data-net="${net === null ? '' : net}" onchange="pjToggleReview_('${qEscJs(r.name)}', this)"></td>
         </tr>`; }).join('')}</tbody></table></div>
       ${pjLegend_()}
-      ${rows.some(r => !r.s) ? `<div style="font-size:12px;color:var(--muted);margin-top:8px;">"—" = المشروع اتأرشف قبل ما السيستم يبدأ يحفظ أرقامه النهائية. أي أرشفة جاية هتتحفظ أرقامها كاملة.</div>` : ''}
+      ${rows.some(r => !r.s) ? `<div style="font-size:12px;color:var(--muted);margin-top:8px;">المشاريع اللي اتأرشفت من غير أرقام محفوظة، أرقامها محسوبة دلوقتي من ساعات الأرشيف والمصاريف الحالية.</div>` : ''}
     ` : `<div class="empty">مفيش مشاريع مؤرشفة</div>`;
     // للمشاريع القديمة: نحاول نجيب مصاريفها وإيراداتها من السيرفر (مرة واحدة)
     const missing = rows.filter(r => !r.s && !(PJSTATE.archLive && r.name in PJSTATE.archLive)).map(r => r.name);
     if (missing.length) {
       PJSTATE.archLive = PJSTATE.archLive || {};
       Promise.all(missing.map(n => apiGet('getProjectFullSummary', { name: n }).then(d => {
-        PJSTATE.archLive[n] = { exp: d && d.projectExpenses ? Number(d.projectExpenses) : null, rev: d && d.financials ? Number(d.financials.revenue) || 0 : null };
+        PJSTATE.archLive[n] = { exp: d && d.projectExpenses ? Number(d.projectExpenses) : null, rev: d && d.financials ? Number(d.financials.revenue) || 0 : null,
+          labor: d && d.archivedLabor != null ? Number(d.archivedLabor) : null, hours: d && d.archivedHours != null ? Number(d.archivedHours) : 0 };
       }).catch(() => { PJSTATE.archLive[n] = null; }))).then(() => { if (PJSTATE.tab === 'archived') pjRenderTabBody(); });
     }
     return;
@@ -10343,8 +10357,8 @@ async function pjShowArchivedDetail(name){
     let live = null;
     if (!s) { try { live = await apiGet('getProjectFullSummary', { name }); } catch(e) {} }
     const share = fx && fx.byProject[name] ? fx.byProject[name].total : (s ? s.share || 0 : 0);
-    const hours = s ? s.hours : Object.values(j.months || {}).reduce((t, v) => t + (Number(v) || 0), 0);
-    const labor = s ? Number(s.labor) || 0 : 0;
+    const hours = s ? s.hours : (Object.values(j.months || {}).reduce((t, v) => t + (Number(v) || 0), 0) || (live && Number(live.archivedHours)) || 0);
+    const labor = s ? Number(s.labor) || 0 : (live ? Number(live.archivedLabor) || 0 : 0);
     const expenses = s ? Number(s.expenses) || 0 : (live ? Number(live.projectExpenses) || 0 : 0);
     const debt = s ? Number(s.debt) || 0 : ((fx && fx.debtsByProject && fx.debtsByProject[name]) ? fx.debtsByProject[name].remaining : 0);
     const revenue = s ? s.revenue : (live && live.financials ? Number(live.financials.revenue) || 0 : null);
@@ -10356,7 +10370,7 @@ async function pjShowArchivedDetail(name){
     openCardModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
         <h3 style="margin:0;">📦 تفاصيل مشروع: ${qEsc(name)} <span style="font-size:12px;font-weight:700;background:rgba(184,151,90,.15);color:var(--gold-dim);padding:3px 10px;border-radius:10px;margin-inline-start:6px;">مؤرشف${j.at ? ' من ' + qEsc(j.at) : ''}</span></h3>
         <button type="button" class="cd-close" onclick="closeCardModal()">&times;</button></div>
-      ${s ? '' : `<p style="font-size:12.5px;color:var(--muted);margin:8px 0 0;">⚠️ المشروع ده اتأرشف قبل ما السيستم يبدأ يحفظ أرقامه النهائية، فتكلفة العمالة مش محفوظة (الساعات والثابتة والمصاريف والإيرادات موجودة). لو عاوز أرقامه كاملة: ألغي الأرشفة وأرشفه تاني.</p>`}
+      ${s ? '' : `<p style="font-size:12.5px;color:var(--muted);margin:8px 0 0;">الأرقام دي محسوبة دلوقتي من ساعات الأرشيف والمصاريف الحالية.</p>`}
       <div style="margin-top:12px;">${fxProjectKpisHtml(fa, d, name)}</div>
       ${fxCostBreakdownHtml(fa, name, hours)}
       ${fx ? `<h3 style="margin:6px 0 8px;">المصاريف الثابتة — نصيب ${qEsc(name)} شهر بشهر</h3>${fxProjectTableHtml(fx, name)}` : ''}
@@ -19900,12 +19914,13 @@ async function matHistDoDelete(usageId){
 /* كاليندر سريع موحد لكل خانات التاريخ (للماوس فقط — الموبايل بيستخدم بتاعه) */
 (function(){
   if (!window.matchMedia('(pointer:fine)').matches) return;
-  const M = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+  const M = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   const pad = n => String(n).padStart(2,'0');
   const iso = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
-  let box = null, inp = null, y = 0, m = 0;
+  let box = null, inp = null;
   const close = () => { if (box) box.remove(); box = inp = null; };
   const off = v => (inp.min && v < inp.min) || (inp.max && v > inp.max);
+  const shift = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
   function pick(v){
     const el = inp; close();
     if (el.value === v) return;
@@ -19913,35 +19928,59 @@ async function matHistDoDelete(usageId){
     el.dispatchEvent(new Event('input', { bubbles:true }));
     el.dispatchEvent(new Event('change', { bubbles:true }));
   }
-  function draw(){
-    const today = iso(new Date()), start = (new Date(y,m,1).getDay()+1) % 7; // الأسبوع بيبدأ السبت
-    const years = []; for (let i = Math.min(2020,y); i <= Math.max(new Date().getFullYear()+5,y); i++) years.push(i);
-    let days = ['س','ح','ن','ث','ر','خ','ج'].map(d => `<b>${d}</b>`).join('');
-    for (let i = 0; i < 42; i++){
-      const d = new Date(y, m, 1 - start + i), v = iso(d);
-      const c = [d.getMonth()!==m?'o':'', v===today?'t':'', v===inp.value?'s':''].join(' ');
-      days += `<button type="button" class="${c}" data-v="${v}" ${off(v)?'disabled':''}>${d.getDate()}</button>`;
+  // كتابة سريعة: "18" أو "18/7" أو "18/7/2026" (يوم/شهر/سنة) — أرقام عربي أو إنجليزي
+  function parse(txt, base){
+    const p = txt.replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).trim().split(/[^0-9]+/).filter(Boolean).map(Number);
+    if (!p.length || p.length > 3) return '';
+    const day = p[0], mon = p.length > 1 ? p[1] - 1 : base.getMonth();
+    let yr = p.length > 2 ? p[2] : base.getFullYear(); if (yr < 100) yr += 2000;
+    const d = new Date(yr, mon, day);
+    return d.getDate() === day && d.getMonth() === mon && yr > 1999 && yr < 2100 ? iso(d) : '';
+  }
+  function month(y, m, today){
+    const start = (new Date(y,m,1).getDay()+1) % 7, len = new Date(y,m+1,0).getDate(); // الأسبوع بيبدأ السبت
+    let days = '<span></span>'.repeat(start);
+    for (let n = 1; n <= len; n++){
+      const v = y+'-'+pad(m+1)+'-'+pad(n);
+      const c = (v===today?'t ':'') + (v===inp.value?'s':'');
+      days += `<button type="button" class="${c}" data-v="${v}" ${off(v)?'disabled':''}>${n}</button>`;
     }
-    box.innerHTML = `<div class="h"><button type="button" data-n="-1">›</button>
-      <select data-k="m">${M.map((n,i)=>`<option value="${i}" ${i===m?'selected':''}>${n}</option>`).join('')}</select>
-      <select data-k="y">${years.map(n=>`<option ${n===y?'selected':''}>${n}</option>`).join('')}</select>
-      <button type="button" data-n="1">‹</button></div><div class="g">${days}</div>
-      <div class="f"><button type="button" data-v="${today}" ${off(today)?'disabled':''}>النهارده</button><button type="button" data-v="">مسح</button></div>`;
+    return `<div data-ym="${y}-${m}"><div class="mh" dir="ltr">${M[m]} ${y}</div><div class="g" dir="ltr">${days}</div></div>`;
   }
   function open(el){
     close(); inp = el;
-    const base = el.value ? new Date(el.value+'T00:00') : new Date(); y = base.getFullYear(); m = base.getMonth();
-    box = document.createElement('div'); box.id = 'lmCal'; document.body.appendChild(box); draw();
-    box.addEventListener('mousedown', e => { e.stopPropagation(); if (!e.target.closest('select')) e.preventDefault(); });
+    const base = el.value ? new Date(el.value+'T00:00') : new Date(), now = new Date(), today = iso(now);
+    const first = Math.min(now.getFullYear()-3, base.getFullYear()), last = Math.max(now.getFullYear()+2, base.getFullYear());
+    let months = ''; for (let y = first; y <= last; y++) for (let m = 0; m < 12; m++) months += month(y, m, today);
+    const chip = (t, v) => `<button type="button" data-v="${v}" ${off(v)?'disabled':''}>${t}</button>`;
+    box = document.createElement('div'); box.id = 'lmCal';
+    box.innerHTML = `<div class="q">${chip('النهارده', today)}${chip('امبارح', shift(-1))}${chip('أول امبارح', shift(-2))}</div>
+      <input type="text" class="t-in" placeholder="اكتب التاريخ: 18/7 ودوس Enter" autocomplete="off">
+      <div class="w" dir="ltr">${['Sat','Sun','Mon','Tue','Wed','Thu','Fri'].map(d => `<span>${d}</span>`).join('')}</div>
+      <div class="sc">${months}</div>
+      <div class="yr"><button type="button" data-yr="-1">› سنة قبل</button><button type="button" data-v="">مسح</button><button type="button" data-yr="1">سنة بعد ‹</button></div>`;
+    document.body.appendChild(box);
+    const sc = box.querySelector('.sc'), tin = box.querySelector('.t-in');
+    const go = (y, m) => { const t = sc.querySelector(`[data-ym="${y}-${m}"]`); if (t) sc.scrollTop = t.offsetTop; };
+    const topMonth = () => [...sc.children].filter(c => c.offsetTop <= sc.scrollTop + 4).pop() || sc.firstElementChild;
+    go(base.getFullYear(), base.getMonth());
+    box.addEventListener('mousedown', e => { e.stopPropagation(); if (e.target.closest('button')) e.preventDefault(); });
     box.addEventListener('click', e => {
       e.stopPropagation();
       const b = e.target.closest('button'); if (!b || b.disabled) return;
-      if (b.dataset.n){ const d = new Date(y, m + Number(b.dataset.n), 1); y = d.getFullYear(); m = d.getMonth(); draw(); }
+      if (b.dataset.yr){ const [y, m] = topMonth().dataset.ym.split('-').map(Number); go(y + Number(b.dataset.yr), m); }
       else pick(b.dataset.v);
     });
-    box.addEventListener('change', e => { e.stopPropagation(); if (e.target.dataset.k === 'm') m = Number(e.target.value); else y = Number(e.target.value); draw(); });
+    tin.addEventListener('input', () => { tin.classList.remove('bad'); const v = parse(tin.value, base); if (v){ const d = new Date(v+'T00:00'); go(d.getFullYear(), d.getMonth()); } });
+    tin.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault(); e.stopPropagation();
+      const v = parse(tin.value, base);
+      if (v && !off(v)) pick(v); else tin.classList.add('bad');
+    });
     const r = el.getBoundingClientRect(), h = box.offsetHeight, w = box.offsetWidth;
-    box.style.top = Math.max(8, r.bottom + h + 6 > innerHeight ? r.top - h - 4 : r.bottom + 4) + 'px';
+    const top = r.bottom + h + 6 > innerHeight ? r.top - h - 4 : r.bottom + 4;
+    box.style.top = Math.max(8, Math.min(top, innerHeight - h - 8)) + 'px';
     box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
   }
   document.addEventListener('click', e => {
