@@ -1437,6 +1437,31 @@
   .pw-add{ margin-top:12px; padding:10px; border:1px dashed var(--gold); border-radius:10px; }
   .pw-add-title{ font-size:12px; font-weight:800; color:var(--muted); margin-bottom:4px; }
   @media(max-width:600px){ #pw-grid{ grid-template-columns:minmax(0,1fr); } }
+
+  .pw-date{ position:relative; display:flex; align-items:center; justify-content:space-between; gap:4px; width:100%; margin:0; padding:5px 8px; font-size:12px; font-weight:700; white-space:nowrap; background:var(--cream); border:1px solid var(--border); border-radius:8px; cursor:pointer; transition:border-color .2s, box-shadow .2s; }
+  .pw-date::after{ content:'\1F4C5'; font-size:11px; opacity:.6; }
+  .pw-date:hover, .pw-date:focus-within{ border-color:var(--gold); box-shadow:0 0 0 3px rgba(184,152,90,.18); }
+  .pw-date input{ position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; padding:0; }
+  .pw-filter .pw-fdate label.pw-date{ display:flex; width:175px; min-height:40px; margin:0; padding:6px 12px; font-size:13.5px; color:var(--ink); }
+  @keyframes pwUp{ from{ opacity:0; transform:translateY(16px); } to{ opacity:1; transform:none; } }
+  .pw-kpi, .pw-filter, #pw-grid .pw-card{ animation:pwUp .5s cubic-bezier(.2,.8,.2,1) backwards; transition:transform .25s, box-shadow .25s; }
+  .pw-kpi:nth-child(2){ animation-delay:.06s; } .pw-kpi:nth-child(3){ animation-delay:.12s; } .pw-kpi:nth-child(4){ animation-delay:.18s; }
+  .pw-filter{ animation-delay:.2s; }
+  #pw-grid .pw-card:nth-child(1){ animation-delay:.26s; } #pw-grid .pw-card:nth-child(2){ animation-delay:.34s; } #pw-grid .pw-card:nth-child(3){ animation-delay:.42s; }
+  .pw-kpi:hover{ transform:translateY(-3px); box-shadow:0 10px 24px rgba(30,26,21,.12); }
+  #pw-grid .pw-card:hover{ box-shadow:0 12px 30px rgba(30,26,21,.1); }
+  .pw-bar{ height:5px; margin-top:6px; border-radius:4px; background:var(--border); overflow:hidden; }
+  .pw-bar i{ display:block; height:100%; width:0; background:var(--gold); border-radius:4px; transition:width .7s cubic-bezier(.2,.8,.2,1); }
+  tbody.pw-in tr{ animation:pwUp .35s ease backwards; animation-delay:calc(var(--i, 0) * 30ms); }
+  .pw-table tbody tr{ transition:background .2s; }
+  .pw-table tbody tr:hover{ background:rgba(184,152,90,.12); }
+  .pw-table .pw-del{ opacity:.45; border-radius:8px; transition:opacity .2s, transform .2s, background .2s; }
+  .pw-table tr:hover .pw-del{ opacity:1; }
+  .pw-table .pw-del:hover{ background:#fdeaea; transform:scale(1.15); }
+  #pw-grid .btn, .pw-filter .btn{ transition:transform .15s; }
+  #pw-grid .btn:hover, .pw-filter .btn:hover{ transform:translateY(-2px); }
+  #pw-grid .btn:active, .pw-filter .btn:active{ transform:scale(.96); }
+  @media(prefers-reduced-motion:reduce){ .pw-kpi, .pw-filter, #pw-grid .pw-card, tbody.pw-in tr{ animation:none !important; } }
 </style>
 </head>
 <body>
@@ -14112,6 +14137,35 @@ function pwLastItemFor(partnerName){
   return '';
 }
 
+const PW_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+function pwNiceDate_(v){
+  const m = revmIso_(v).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? Number(m[3]) + ' ' + PW_MONTHS[Number(m[2]) - 1] + ' ' + m[1] : 'اختار التاريخ';
+}
+// خانة تاريخ بتعرض "24 ديسمبر 2026" بدل صيغة المتصفح (شهر/يوم) — والنتيجة نفس input date العادي
+function pwDateHtml_(value, onchange, id){
+  return `<label class="pw-date"><span>${pwNiceDate_(value)}</span><input ${id ? `id="${id}"` : ''} type="date" value="${qEsc(value)}" onclick="try{this.showPicker()}catch(e){}" onchange="this.previousElementSibling.textContent=pwNiceDate_(this.value);${onchange}"></label>`;
+}
+function pwSetDateInput_(id, v){
+  const el = document.getElementById(id); el.value = v; el.previousElementSibling.textContent = pwNiceDate_(v);
+}
+// الرقم بيعدّ لحد القيمة الجديدة
+function pwCountTo_(id, value, suffix){
+  const el = document.getElementById(id); if (!el) return;
+  const from = Number(el.dataset.v) || 0, token = (el._t || 0) + 1;
+  el._t = token; el.dataset.v = value;
+  const done = () => { el.textContent = fmt(value) + suffix; };
+  if (from === value || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+  const t0 = performance.now();
+  const step = now => {
+    if (el._t !== token) return;
+    const k = Math.min(1, (now - t0) / 500);
+    if (k === 1) return done();
+    el.textContent = fmt(from + (value - from) * (1 - Math.pow(1 - k, 3))) + suffix;
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 function pwFilter_(){ return PWSTATE.f || (PWSTATE.f = { q: '', from: '', to: '' }); }
 function pwFiltering_(){ const f = pwFilter_(); return !!(f.q.trim() || f.from || f.to); }
 function pwFiltered_(p){
@@ -14126,8 +14180,12 @@ function pwApplyFilter_(){
   if (!PWSTATE.data) return;
   PWSTATE.data.partners.forEach(p => pwRenderColumn(p.name));
   pwRefreshTotalsUI();
+  pwAnimateRows_();
 }
 function pwSetFilter(key, val){ pwFilter_()[key] = val; pwApplyFilter_(); }
+function pwAnimateRows_(){
+  document.querySelectorAll('#pw-grid tbody[id^="pw-saved-"]').forEach(b => { b.classList.remove('pw-in'); void b.offsetWidth; b.classList.add('pw-in'); setTimeout(() => b.classList.remove('pw-in'), 900); });
+}
 function pwQuick(kind){
   const f = pwFilter_(), now = new Date();
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -14135,8 +14193,8 @@ function pwQuick(kind){
   if (kind === 'clear') { f.q = ''; f.from = ''; f.to = ''; }
   else { f.from = iso(new Date(now.getFullYear(), m, 1)); f.to = iso(new Date(now.getFullYear(), m + 1, 0)); }
   document.getElementById('pwQ').value = f.q;
-  document.getElementById('pwFrom').value = f.from;
-  document.getElementById('pwTo').value = f.to;
+  pwSetDateInput_('pwFrom', f.from);
+  pwSetDateInput_('pwTo', f.to);
   pwApplyFilter_();
 }
 
@@ -14150,12 +14208,12 @@ async function renderPartnerWithdrawals(token){
     document.getElementById('content').innerHTML = `
       <div class="pw-kpis">
         <div class="pw-kpi pw-kpi-main"><span id="pw-grand-label">إجمالي الشركاء الثلاثة</span><b id="pw-grand-total"></b><small id="pw-grand-count"></small></div>
-        ${data.partners.map(p => `<div class="pw-kpi"><span>${qEsc(p.name)}</span><b id="pw-kpi-${qId(p.name)}"></b><small id="pw-share-${qId(p.name)}"></small></div>`).join('')}
+        ${data.partners.map(p => `<div class="pw-kpi"><span>${qEsc(p.name)}</span><b id="pw-kpi-${qId(p.name)}"></b><small id="pw-share-${qId(p.name)}"></small><div class="pw-bar"><i id="pw-bar-${qId(p.name)}"></i></div></div>`).join('')}
       </div>
       <div class="panel pw-filter">
         <div class="field" style="flex:1;min-width:180px;"><label>بحث</label><input id="pwQ" type="search" autocomplete="off" placeholder="اسم البند أو المبلغ" value="${qEsc(f.q)}" oninput="pwSetFilter('q',this.value)"></div>
-        <div class="field"><label>من تاريخ</label><input id="pwFrom" type="date" value="${qEsc(f.from)}" onchange="pwSetFilter('from',this.value)"></div>
-        <div class="field"><label>إلى تاريخ</label><input id="pwTo" type="date" value="${qEsc(f.to)}" onchange="pwSetFilter('to',this.value)"></div>
+        <div class="field pw-fdate"><label>من تاريخ</label>${pwDateHtml_(f.from, "pwSetFilter('from',this.value)", 'pwFrom')}</div>
+        <div class="field pw-fdate"><label>إلى تاريخ</label>${pwDateHtml_(f.to, "pwSetFilter('to',this.value)", 'pwTo')}</div>
         <button type="button" class="btn btn-outline btn-sm" onclick="pwQuick('month')">الشهر ده</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="pwQuick('prev')">الشهر اللي فات</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="pwQuick('clear')">مسح الفلتر</button>
@@ -14166,6 +14224,7 @@ async function renderPartnerWithdrawals(token){
     `;
     data.partners.forEach(p => pwRenderColumn(p.name));
     pwRefreshTotalsUI();
+    pwAnimateRows_();
   } catch(err){ showError(err); }
 }
 
@@ -14225,12 +14284,12 @@ function pwRenderColumn(partnerName){
     savedBody.innerHTML = !list.length
       ? `<tr><td colspan="5" style="text-align:center;color:var(--muted);font-size:12px;">${pwFiltering_() ? 'مفيش بنود مطابقة للفلتر' : 'لسه مفيش بنود'}</td></tr>`
       : list.map((it, i) => `
-        <tr>
+        <tr style="--i:${Math.min(i, 12)}">
           <td style="text-align:center;color:var(--muted);font-size:11px;">${i + 1}</td>
-          <td><input type="date" class="d-input" style="font-size:11.5px;padding:4px;" value="${qEsc(it.date)}" onfocus="this.select()" onchange="pwUpdateItem('${it.id}','${qEscJs(partnerName)}','date',this.value)"></td>
+          <td>${pwDateHtml_(it.date, `pwUpdateItem('${it.id}','${qEscJs(partnerName)}','date',this.value)`)}</td>
           <td><input type="text" class="d-input" style="font-size:12px;padding:4px;" value="${qEsc(it.item)}" onchange="pwUpdateItem('${it.id}','${qEscJs(partnerName)}','item',this.value)"></td>
           <td><input type="text" inputmode="numeric" class="d-input ltr-num" style="font-size:12px;padding:4px;" value="${it.amount || ''}" onkeypress="return /[0-9.]/.test(event.key)" onchange="pwUpdateItem('${it.id}','${qEscJs(partnerName)}','amount',this.value)"></td>
-          <td><button type="button" class="btn-icon" title="حذف" onclick="pwDeleteItem('${it.id}','${qEscJs(partnerName)}')">🗑</button></td>
+          <td><button type="button" class="btn-icon pw-del" title="حذف" onclick="pwDeleteItem('${it.id}','${qEscJs(partnerName)}')">🗑</button></td>
         </tr>`).join('');
   }
   pwRenderPending(partnerName);
@@ -14246,7 +14305,7 @@ function pwRenderPending(partnerName){
   wrap.innerHTML = rows.map((r, i) => `
     <tr>
       <td style="width:22px;text-align:center;color:var(--muted);font-size:11px;">${base + i + 1}</td>
-      <td style="width:96px;"><input type="date" class="d-input" style="font-size:11.5px;padding:4px;" value="${qEsc(r.date)}" onfocus="this.select()" onchange="pwSetPending('${qEscJs(partnerName)}',${r._id},'date',this.value)"></td>
+      <td style="width:96px;">${pwDateHtml_(r.date, `pwSetPending('${qEscJs(partnerName)}',${r._id},'date',this.value)`)}</td>
       <td><input type="text" class="d-input" style="font-size:12px;padding:4px;" placeholder="اسم البند" value="${qEsc(r.item)}" oninput="pwSetPending('${qEscJs(partnerName)}',${r._id},'item',this.value)"></td>
       <td style="width:90px;"><input type="text" inputmode="numeric" class="d-input ltr-num" style="font-size:12px;padding:4px;" placeholder="المبلغ" value="${r.amount}" onkeypress="return /[0-9.]/.test(event.key)" oninput="pwSetPending('${qEscJs(partnerName)}',${r._id},'amount',this.value)"></td>
       <td style="width:26px;"><button type="button" class="btn-icon" title="إلغاء" onclick="pwRemovePendingRow('${qEscJs(partnerName)}',${r._id})">✕</button></td>
@@ -14350,13 +14409,14 @@ function pwRefreshTotalsUI(){
   });
   const grand = rows.reduce((t, r) => t + r.total, 0);
   rows.forEach(r => {
-    set('pw-total-' + qId(r.name), fmt(r.total));
-    set('pw-kpi-' + qId(r.name), fmt(r.total) + ' ج');
+    pwCountTo_('pw-total-' + qId(r.name), r.total, '');
+    pwCountTo_('pw-kpi-' + qId(r.name), r.total, ' ج');
+    const bar = document.getElementById('pw-bar-' + qId(r.name)); if (bar) bar.style.width = (grand ? r.total / grand * 100 : 0) + '%';
     set('pw-count-' + qId(r.name), r.count + ' بند');
     set('pw-share-' + qId(r.name), (grand ? Math.round(r.total / grand * 100) : 0) + '% من الإجمالي');
   });
   set('pw-grand-label', filtering ? 'إجمالي الفترة / البحث' : 'إجمالي الشركاء الثلاثة');
-  set('pw-grand-total', fmt(grand) + ' ج');
+  pwCountTo_('pw-grand-total', grand, ' ج');
   set('pw-grand-count', rows.reduce((t, r) => t + r.count, 0) + ' بند');
 }
 
