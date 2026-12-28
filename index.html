@@ -9321,7 +9321,8 @@ async function renderProjectsPage(token){
     if (isStaleNav(token)) return;
     // السيرفر بيكاش ملخص المشاريع لحد 10 دقايق، فمشروع لسه متأرشف ممكن يفضل ظاهر في النشطة بساعات صفر — بنشيله من هنا
     const archSet = new Set((archivedNames || []).map(n => String(n).trim()));
-    PJSTATE.active = (active || []).filter(p => !archSet.has(String(p.project).trim())); PJSTATE.archived = archivedNames; PJSTATE.fx = fx; PJSTATE.reviews = Object.assign({}, rv && rv.reviews);
+    PJSTATE.active = (active || []).filter(p => !archSet.has(String(p.project).trim())); PJSTATE.archived = archivedNames; PJSTATE.fx = fx; PJSTATE.notes = (rv && rv.notes) || {};
+    PJSTATE.reviews = Object.assign({}, rv && rv.reviews);
     Object.keys(PJ_SAVE).forEach(k => { if (PJ_SAVE[k].want) PJSTATE.reviews[k] = true; else delete PJSTATE.reviews[k]; });
     pjRenderPage();
   } catch(err){ showError(err); }
@@ -9362,7 +9363,7 @@ function pjRenderTabBody(){
     const netCell = x => x === null || x === undefined ? '—' : `<b style="color:${x >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(x)} ج</b>`;
     body.innerHTML = rows.length ? `
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">الأرقام دي آخر حالة للمشروع وقت ما اتأرشف. نصيب الثابتة والعامة لسه محسوب في الشهور اللي اشتغل فيها. دوس على المشروع تشوف ساعاته شهر بشهر.</div>
-      <div class="tbl-wrap"><table><thead><tr><th>المشروع</th><th>اتأرشف</th><th>الساعات</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون</th><th>ثابتة وعامة</th><th>إجمالي التكلفة</th><th>الإيرادات</th><th>صافي الربح</th><th></th><th>راجعت</th></tr></thead>
+      <div class="tbl-wrap"><table><thead><tr><th>المشروع</th><th>اتأرشف</th><th>الساعات</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون</th><th>ثابتة وعامة</th><th>إجمالي التكلفة</th><th>الإيرادات</th><th>صافي الربح</th><th>ملاحظات</th><th></th><th>راجعت</th></tr></thead>
       <tbody>${rows.map(r => {
         const s = r.s, lp = r.lp;
         const exp = s ? s.expenses : (lp ? lp.exp : null), rev = s ? s.revenue : (lp ? lp.rev : null);
@@ -9379,6 +9380,7 @@ function pjRenderTabBody(){
           <td><b>${s ? v(s.total) : '—'}</b></td>
           <td class="row-clickable" title="تفاصيل الإيرادات" onclick="showProjectRevenueModal_('${qEscJs(r.name)}')">${v(rev)}</td>
           <td>${s ? netCell(s.net) : '—'}</td>
+          ${pjNoteCell_(r.name)}
           <td style="text-align:left;"><button class="btn btn-sm btn-outline" onclick="pjUnarchive('${qEscJs(r.name)}')">♻️ إلغاء الأرشفة</button></td>
           <td><input type="checkbox" aria-label="تمت المراجعة" class="pj-check" ${(PJSTATE.reviews || {})[String(r.name).trim()] ? 'checked' : ''} data-rev="${rv === null ? '' : rv}" data-net="${net === null ? '' : net}" onchange="pjToggleReview_('${qEscJs(r.name)}', this)"></td>
         </tr>`; }).join('')}</tbody></table></div>
@@ -9409,7 +9411,7 @@ function pjRenderTabBody(){
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">إجمالي التكلفة = عمالة المشروع + مصاريف المشروع + ديون المشروع (الباقي) + نصيبه من الثابتة والعامة (موزعة شهريًا بنسبة ساعات الشغل). دوس على أي رقم تشوف تفاصيله، أو على اسم المشروع للتفاصيل كلها.</div>
     <div class="tbl-wrap"><table><thead><tr>
       <th>المشروع</th><th>العمالة</th><th>مصاريف المشروع</th><th>ديون المشروع</th><th>ثابتة وعامة (نصيب)</th><th>إجمالي التكلفة</th>
-      <th>الإيرادات</th><th>صافي الربح</th><th></th><th>راجعت</th>
+      <th>الإيرادات</th><th>صافي الربح</th><th>ملاحظات</th><th></th><th>راجعت</th>
     </tr></thead>
     <tbody>${rowsData.map(r => {
       const p = r.p, pj = qEscJs(p.project);
@@ -9423,6 +9425,7 @@ function pjRenderTabBody(){
         <td class="row-clickable" title="التفاصيل كلها" onclick="showProjectDetailModal('${pj}')"><b>${fmt(r.total)} ج</b></td>
         <td class="row-clickable" title="تفاصيل وتعديل الإيرادات" onclick="showProjectRevenueModal_('${pj}')">${r.rev === null ? '—' : fmt(r.rev) + ' ج'}</td>
         <td>${netCell(r.net)}</td>
+        ${pjNoteCell_(p.project)}
         <td style="text-align:left;white-space:nowrap;">
           <button class="btn btn-sm btn-outline" title="إعادة تسمية" onclick="pjOpenRenameModal_('${pj}')">✏️ تعديل</button>
           <button class="btn btn-sm btn-outline" title="أرشفة" onclick="pjArchive('${pj}')">📦 أرشيف</button>
@@ -9435,12 +9438,34 @@ function pjRenderTabBody(){
       <td><b>الإجمالي</b></td><td><b>${fmt(sumOf('labor'))} ج</b></td><td><b>${fmt(sumOf('exp'))} ج</b></td><td><b>${fmt(sumOf('debt'))} ج</b></td>
       <td><b>${fmt(sumOf('share'))} ج</b></td><td><b>${fmt(sumOf('total'))} ج</b></td>
       <td><b>${fmt(rowsData.reduce((t, r) => t + (r.rev || 0), 0))} ج</b></td>
-      <td><b>${fmt(rowsData.reduce((t, r) => t + (r.net === null ? 0 : r.net), 0))} ج</b></td><td></td><td></td>
+      <td><b>${fmt(rowsData.reduce((t, r) => t + (r.net === null ? 0 : r.net), 0))} ج</b></td><td></td><td></td><td></td>
     </tr></tfoot></table></div>
     ${pjLegend_()}
   ` : `<div class="empty">مفيش مشاريع نشطة — دوس "+ مشروع جديد"</div>`;
 }
 // 2026-12-28: لون الصف حسب المراجعة والربح
+// 2026-12-28: ملاحظات لكل مشروع
+function pjNoteCell_(name){
+  const note = (PJSTATE.notes || {})[String(name).trim()] || '';
+  return `<td class="row-clickable" title="${qEsc(note || 'اكتب ملاحظة')}" onclick="pjOpenNote_('${qEscJs(name)}')" style="max-width:180px;white-space:pre-line;text-align:right;font-size:12px;">${note ? qEsc(note.length > 60 ? note.slice(0, 60) + '…' : note) : '📝'}</td>`;
+}
+function pjOpenNote_(name){
+  openCardModal(`<div class="cd-head"><h3>ملاحظات ${qEsc(name)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
+    <textarea id="pj-note" rows="6" maxlength="1500" style="width:100%;box-sizing:border-box;">${qEsc((PJSTATE.notes || {})[String(name).trim()] || '')}</textarea>
+    <div class="msg" id="pj-note-msg"></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button type="button" class="btn btn-primary" id="pj-note-save" onclick="pjSaveNote_('${qEscJs(name)}')">حفظ</button></div>`);
+}
+async function pjSaveNote_(name){
+  const key = String(name).trim(), note = document.getElementById('pj-note').value.trim();
+  const btn = document.getElementById('pj-note-save'), msg = document.getElementById('pj-note-msg');
+  btn.disabled = true;
+  try {
+    const res = await apiPost('setReviewNote', { name: key, note });
+    if (!res || res.error) throw new Error((res && res.error) || 'مفيش رد');
+    PJSTATE.notes = PJSTATE.notes || {}; PJSTATE.notes[key] = note;
+    closeCardModal(); pjRenderTabBody();
+  } catch (err) { btn.disabled = false; msg.className = 'msg err'; msg.textContent = 'متحفظتش: ' + (err.message || err); }
+}
 function pjLegend_(){
   return `<div style="width:max-content;margin-right:auto;margin-top:10px;font-size:12px;line-height:2;">${[['#c9a24a','لسه متراجعش'],['#c62828','متراجع: خسران'],['#1565c0','متراجع: التكلفة عدّت 80% من الإيراد'],['#1e7e34','متراجع: تمام'],['#8d8d8d','متراجع: من غير أرقام']].map(l => `<div><i style="display:inline-block;width:12px;height:12px;border-radius:3px;background:${l[0]};margin-left:6px;"></i>${l[1]}</div>`).join('')}</div>`;
 }
