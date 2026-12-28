@@ -7832,6 +7832,12 @@ function pdMatch_(d){
       r.dep = null;
     });
   });
+  // الربط اليدوي الأول: إيداع انت اخترته للدفعة
+  d.records.forEach(rec => rec.rows.forEach(r => {
+    const dk = (d.links || {})[r.key], m = dk && free.find(x => !x.used && x.dk === dk);
+    r.manual = !!m;
+    if (m) { m.used = true; r.dep = m; }
+  }));
   [true, false].forEach(sameDay => d.records.forEach(rec => rec.rows.forEach(r => {
     const pj = pdEff_(rec, r);
     if (r.dep || !pj) return;
@@ -7846,7 +7852,7 @@ function pdMatch_(d){
   }));
   near.sort((a, b) => a.gap - b.gap).forEach(x => { if (!x.r.dep && !x.m.used) { x.m.used = true; x.r.dep = x.m; } });
   d.records.forEach(rec => {
-    rec.rows.forEach(r => r.state = ok.has(r.key) ? 'ok' : !pdEff_(rec, r) ? 'none' : r.dep && Math.abs(r.dep.amount - r.amount) < 0.01 ? 'match' : r.dep ? 'diff' : 'miss');
+    rec.rows.forEach(r => r.state = ok.has(r.key) ? 'ok'  : !pdEff_(rec, r) && !r.dep ? 'none' : r.dep && Math.abs(r.dep.amount - r.amount) < 0.01 ? 'match' : r.dep ? 'diff' : 'miss');
     rec.miss = rec.rows.filter(r => r.state === 'miss' || r.state === 'diff').length;
   });
   return free.filter(x => !x.used);
@@ -7945,15 +7951,15 @@ function pdDrawDetail_(){
       ${guess ? `<button class="btn btn-sm btn-outline" onclick="pdPreview_(${i},pdSuggest_(PD.data.records[${i}]))">مقترح: ${qEsc(guess)} — راجع</button>` : ''}
     </div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>تمام / ملاحظة</th><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th></tr></thead>
+      <thead><tr><th>التاريخ</th><th>الدفعة</th><th>المبلغ</th><th>المشروع</th>${linked ? '<th class="pd-sep">تاريخ الإيداع</th><th>الإيداع المقابل</th><th>الحالة</th>' : ''}<th></th><th>تمام / ملاحظة</th></tr></thead>
       <tbody>${rec.rows.map((r, k) => `<tr class="${r.state === 'ok' ? 'pd-ok' : r.state === 'miss' || r.state === 'diff' ? 'pd-miss' : ''}">
-        <td>${pdMarkCell_(i, k, r)}</td>
         <td>${qEsc(pdDay_(r.date))}</td><td>${qEsc(r.name)}${r.method ? sub(r.method) : ''}</td><td style="white-space:nowrap;"><input class="pd-amt" inputmode="decimal" aria-label="مبلغ الدفعة" title="دوس وعدّل، وبعدين Enter" value="${fmt(r.amount)}" onkeydown="if(event.key==='Enter')this.blur()" onchange="pdSetAmount_(${i},${k},this)"> <b>ج</b></td>
         <td>${pdPair_(r.project, `pdSetPay_(${i},${k},this.value)`, { label: 'مشروع الدفعة', column: true, empty: rec.project ? 'زي السجل (' + rec.project + ')' : '' })}</td>
-        ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}` : '—'}</td>
+        ${linked ? `<td class="pd-sep">${r.dep ? qEsc(pdDay_(r.dep.date)) : '—'}</td><td>${r.dep ? `<b>${fmt(r.dep.amount)} ج</b>${sub(r.dep.desc)}` : ''}${pdLinkBtns_(i, k, r)}</td>
         <td>${r.state === 'diff' ? `<b style="color:var(--red);">⚠️ فيه مشكلة: الإيداع ${r.dep.amount < r.amount ? 'أقل' : 'أكتر'} بـ ${fmt(Math.abs(r.amount - r.dep.amount))} ج</b>` : tag[r.state]}</td>` : ''}
-        <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k})">حذف</button></td></tr>`).join('')}
-      ${extra.map(m => `<tr class="pd-extra"><td></td><td>—</td><td>مفيش دفعة مقابلة</td><td>—</td><td>${pdDepSelect_(m)}</td><td class="pd-sep">${qEsc(pdDay_(m.date))}</td><td><b>${fmt(m.amount)} ج</b>${sub(m.desc)}</td><td>إيداع زيادة</td><td></td></tr>`).join('')}
+        <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="pdOpenForm_(${i},${k})">تعديل</button> <button class="btn btn-sm btn-danger" onclick="pdDelete_(${i},${k})">حذف</button></td>
+        <td>${pdMarkCell_(i, k, r)}</td></tr>`).join('')}
+      ${extra.map(m => `<tr class="pd-extra"><td>—</td><td>مفيش دفعة مقابلة</td><td>—</td><td>${pdDepSelect_(m)}</td><td class="pd-sep">${qEsc(pdDay_(m.date))}</td><td><b>${fmt(m.amount)} ج</b>${sub(m.desc)}</td><td>إيداع زيادة</td><td></td><td></td></tr>`).join('')}
       ${rec.rows.length || extra.length ? '' : `<tr><td colspan="${linked ? 9 : 6}">مفيش دفعات لسه</td></tr>`}</tbody>${rec.rows.length || extra.length ? pdTotals_(rec, extra, paid, linked) : ''}</table></div>`;
   if (scroll) { const t = box.querySelector('.tbl-wrap-scroll'); if (t) t.scrollTop = scroll; }
 }
@@ -7981,7 +7987,7 @@ async function pdSetTotal_(i, el){
 function pdTotals_(rec, extra, paid, linked){
   const dep = pdSum_(rec.rows.filter(r => r.dep).map(r => r.dep).concat(extra)), diff = paid - dep;
   const same = Math.abs(diff) < 0.01;
-  return `<tfoot><tr style="background:var(--cream);font-weight:800;font-size:14px;"><td></td><td colspan="2">الإجمالي</td><td><b>${fmt(paid)} ج</b></td><td></td>${linked ? `<td class="pd-sep">الإجمالي</td><td><b>${fmt(dep)} ج</b></td><td style="color:${same ? 'var(--green)' : 'var(--red)'};">${same ? '✔ مطابق' : '⚠️ الفرق ' + fmt(Math.abs(diff)) + ' ج'}</td>` : ''}<td></td></tr></tfoot>`;
+  return `<tfoot><tr style="background:var(--cream);font-weight:800;font-size:14px;"><td colspan="2">الإجمالي</td><td><b>${fmt(paid)} ج</b></td><td></td>${linked ? `<td class="pd-sep">الإجمالي</td><td><b>${fmt(dep)} ج</b></td><td style="color:${same ? 'var(--green)' : 'var(--red)'};">${same ? '✔ مطابق' : '⚠️ الفرق ' + fmt(Math.abs(diff)) + ' ج'}</td>` : ''}<td></td><td></td></tr></tfoot>`;
 }
 // علامة "تمام" + الملاحظة
 function pdMarkCell_(i, k, r){
@@ -8008,6 +8014,32 @@ function pdMark_(i, k, on, note){
   if (on) d.ok.push(key);
   if (text) d.notes[key] = text; else delete d.notes[key];
   pdSave1_('setPayFlag', { key, on, note: text });
+}
+// ربط الدفعة بإيداع تختاره بنفسك
+function pdLinkBtns_(i, k, r){
+  const pick = t => `<button type="button" class="btn btn-sm btn-outline" style="margin-top:4px;" onclick="pdPickDep_(${i},${k})">${t}</button>`;
+  if (r.manual) return `<div style="font-size:11px;color:var(--muted);">ربط يدوي</div>${pick('تغيير')} <button type="button" class="btn btn-sm btn-outline" style="margin-top:4px;" onclick="pdLink_(${i},${k},'')">فك</button>`;
+  if (!r.dep) return pick('اختار إيداع');
+  return Math.abs(r.dep.amount - r.amount) < 0.01 ? '' : '<br>' + pick('تغيير');
+}
+function pdPickDep_(i, k){
+  const r = PD.data.records[i].rows[k], rec = PD.data.records[i], pj = pdKey_(pdEff_(rec, r)), day = pdISO_(r.date);
+  const gap = m => Math.abs(new Date(m.date) - new Date(day)) || 0;
+  // نفس المشروع الأول، وبعدين الأقرب في المبلغ، وبعدين الأقرب في التاريخ
+  const list = PD.extra.slice().sort((a, b) => (pdKey_(b.project) === pj) - (pdKey_(a.project) === pj) || Math.abs(a.amount - r.amount) - Math.abs(b.amount - r.amount) || gap(a) - gap(b));
+  openCardModal(`
+    <div class="cd-head"><h3>اختار إيداع لدفعة ${fmt(r.amount)} ج — ${qEsc(pdDay_(r.date))}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
+    <input type="search" placeholder="ابحث بالمبلغ أو التاريخ أو البيان أو المشروع..." autocomplete="off" oninput="const q=this.value.trim().toLowerCase().replace(/,/g,'');document.querySelectorAll('#pdPickRows tr').forEach(t=>t.style.display=t.dataset.s.includes(q)?'':'none')" style="width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;margin-bottom:10px;">
+    <div class="tbl-wrap tbl-wrap-scroll"><table><thead><tr><th>التاريخ</th><th>البيان</th><th>المشروع</th><th>المبلغ</th><th></th></tr></thead>
+      <tbody id="pdPickRows">${list.map(m => `<tr data-s="${qEsc([m.amount, pdDay_(m.date), m.desc, m.project].join(' ').toLowerCase())}"><td>${qEsc(pdDay_(m.date))}</td><td>${qEsc(String(m.desc))}</td><td>${qEsc(String(m.project || '—'))}</td><td><b>${fmt(m.amount)} ج</b></td>
+        <td><button type="button" class="btn btn-sm btn-primary" onclick="closeCardModal();pdLink_(${i},${k},PD.data.deposits[${PD.data.deposits.findIndex(x => x.dk === m.dk)}].dk)">اختار</button></td></tr>`).join('') || '<tr data-s=""><td colspan="5">مفيش إيداعات فاضية</td></tr>'}</tbody></table></div>`);
+  document.getElementById('cardDetailBody').classList.add('cd-wide');
+}
+function pdLink_(i, k, dk){
+  const d = PD.data, key = d.records[i].rows[k].key;
+  d.links = d.links || {};
+  if (dk) d.links[key] = dk; else delete d.links[key];
+  pdSave1_('setPayLink', { key, dk });
 }
 /* ---- معاينة المشروع قبل الربط: مفيش حاجة بتتحفظ غير بالتأكيد ---- */
 let PDP = null;
@@ -19649,4 +19681,4 @@ async function matHistDoDelete(usageId){
 })();
 </script>
 </body>
-</html>س
+</html>
