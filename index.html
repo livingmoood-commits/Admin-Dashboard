@@ -1514,6 +1514,7 @@
     <button data-page="payroll"><span class="icon">&#128176;</span><span class="label">مرتبات</span></button>
     <div class="sep"></div>
     <button data-page="costs"><span class="icon">&#128176;</span><span class="label">التكاليف</span></button>
+    <button data-page="pricing"><span class="icon">&#129518;</span><span class="label">تسعير الشغل</span></button>
     <div class="sep"></div>
     <button data-page="treasury"><span class="icon">&#128176;</span><span class="label">الخزنة (Cash Flow)</span></button>
     <button data-page="payDeposits"><span class="icon">&#128184;</span><span class="label">دفعات وإيداعات</span></button>
@@ -3684,6 +3685,7 @@ const PAGES = {
   payDeposits:  { title:'دفعات وإيداعات', sub:'دفعات العملاء جنب الإيداعات المقابلة — إضافة وتعديل ومراجعة', render: renderPayDeposits },
   dailyExpenses:{ title:'مصاريف يومية', sub:'سجّل كل مصاريف اليوم سطر سطر — بتتسجل في شيت اليوم بتاعك مباشرة', render: renderDailyExpenses },
   costs:        { title:'التكاليف', sub:'خامات + عمالة + إيرادات — تابين جنب بعض لكل مشروع', render: renderCosts },
+  pricing:      { title:'تسعير الشغل', sub:'تحميل المصاريف الثابتة + عمالة + خشب + دهانات + ربح', render: renderPricing },
   fixedExp:     { title:'المصاريف الثابتة', sub:'إيجار / كهرباء / إلخ — وطريقة توزيعها على المشاريع', render: renderFixedExp },
   carExpenses:  { title:'مصاريف السيارات', sub:'كل مصروف على BYD / KIA / Skoda — بنزين، صيانة، أي حاجة — بالتفاصيل والإجماليات', render: renderCarExpenses },
   expCategories:{ title:'تصنيف المصروفات', sub:'كل مصروف متصنف تلقائي من وصفه (قهوة، فطار، خامات، مواصلات...) — بالإجماليات والتفاصيل', render: renderExpCategories },
@@ -13169,6 +13171,7 @@ async function expxRender(id, token){
         <h3>${qEsc(cfg.summaryTitle)}</h3>
         <div class="cards" id="${P}-cards" style="margin-bottom:0;"></div>
       </div>
+      ${id === 'gen' ? '<div class="panel"><h3>متوسط الشهر</h3><div id="avgPanelBody"><div class="loading-row">جاري الحساب...</div></div></div>' : ''}
       <div class="grid2">
         <div class="panel" style="min-width:0;"><h3>حسب ${qEsc(cfg.catLabel)}${cfg.dims ? ' و' + qEsc(cfg.dimLabel) : ''}</h3><div class="tbl-wrap tbl-wrap-scroll" id="${P}-matrix" style="max-height:460px;"></div></div>
         <div class="panel" style="min-width:0;"><h3>إجمالي كل شهر</h3><div class="tbl-wrap tbl-wrap-scroll" id="${P}-monthly" style="max-height:460px;"></div></div>
@@ -13322,7 +13325,7 @@ async function expxRender(id, token){
       expxRenderAll(id);
     });
     expxRenderAll(id);
-    if (id === 'gen') _expxLoadEmployees(token);
+    if (id === 'gen') { _expxLoadEmployees(token); avgFillPanel(token); }
   } catch(err){ showError(err); }
 }
 
@@ -13928,7 +13931,7 @@ async function fxLoadModel(force){
       const b = debtsByProject[pj] || (debtsByProject[pj] = { total: 0, paid: 0, remaining: 0, items: [] });
       b.total += Number(x.total) || 0; b.paid += Number(x.paid) || 0; b.remaining += Math.max(0, Number(x.remaining) || 0); b.items.push(x);
     });
-    FX_MODEL = { months, byProject, debtsByProject, manual, manualTotal, selCats, cfgItems, general, archived, archSnaps,
+    FX_MODEL = { all, months, byProject, debtsByProject, manual, manualTotal, selCats, cfgItems, general, archived, archSnaps,
       grandTotal: months.reduce((s, m) => s + m.total, 0), grandAllocated: months.reduce((s, m) => s + m.allocated, 0),
       grandUnallocated: months.reduce((s, m) => s + m.unallocated, 0) };
     FX_MODEL_AT = Date.now();
@@ -13945,6 +13948,426 @@ async function fxSaveCats(cats){
   for (const it of fx.cfgItems) { try { await apiPost('deleteFixedExpense', { id: it.id }); } catch(e) {} }
   fxInvalidate();
 }
+
+/* ================= متوسطات الشهر + تسعير الشغل ================= */
+
+// المتوسط على الشهور الكاملة بس: الشهر الحالي بره، وأول شهر كمان لو التسجيل بدأ بعد يوم 7 فيه
+
+function avgMonthKeys(fx){
+
+  const dates = fx.all.map(r => r.date).filter(d => _fxMonthKey(d)).sort();
+
+  if (!dates.length) return [];
+
+  const cur = todayStr().slice(0, 7);
+
+  let k = dates[0].slice(0, 7);
+
+  if (Number(dates[0].slice(8, 10)) > 7) k = _fxAddMonth(k);
+
+  const keys = [];
+
+  for (; k < cur; k = _fxAddMonth(k)) keys.push(k);
+
+  return keys.length ? keys : [cur];
+
+}
+
+function avgStats(fx){
+
+  const keys = avgMonthKeys(fx), n = keys.length || 1, set = new Set(keys);
+
+  const inRange = fx.all.filter(r => set.has(_fxMonthKey(r.date)));
+
+  const general = inRange.filter(r => r.project === 'مصروفات عامة' || !r.project);
+
+  const byCat = {};
+
+  general.forEach(r => { byCat[r.cat] = (byCat[r.cat] || 0) + r.amount / n; });
+
+  const fuel = inRange.filter(r => !['مسحوبات شركاء', 'مرتبات ومسحوبات', 'سداد ديون'].includes(r.cat)
+
+    && /بنزين|بانزين|سولار|وقود|تفويل/.test(_expxPad(r.desc))).reduce((s, r) => s + r.amount, 0) / n;
+
+  const months = fx.months.filter(m => set.has(m.key));
+
+  const fixed = months.reduce((s, m) => s + m.total, 0) / n;
+
+  const withHours = months.filter(m => m.totalHours > 0);
+
+  const hours = withHours.length ? withHours.reduce((s, m) => s + m.totalHours, 0) / withHours.length : 0;
+
+  const label = keys.length ? (keys.length === 1 ? fxMonthLabel(keys[0]) : `${fxMonthLabel(keys[0])} → ${fxMonthLabel(keys[keys.length - 1])}`) : '—';
+
+  return { keys, n: keys.length, label, total: general.reduce((s, r) => s + r.amount, 0) / n, byCat, fuel, fixed, hours, hoursMonths: withHours.length };
+
+}
+
+function _avgCard(label, value, sub){
+
+  return `<div class="card"><div class="label">${label}</div><div class="value gold">${fmt(value)} ج</div>${sub ? `<div style="font-size:11px;color:var(--muted);">${sub}</div>` : ''}</div>`;
+
+}
+
+async function avgFillPanel(token){
+
+  const box = () => document.getElementById('avgPanelBody');
+
+  try {
+
+    const fx = await fxLoadModel();
+
+    if (isStaleNav(token) || !box()) return;
+
+    const a = avgStats(fx), c = k => a.byCat[k] || 0;
+
+    const rest = Object.entries(a.byCat).sort((x, y) => y[1] - x[1]);
+
+    box().innerHTML = `
+
+      <div style="font-size:12px;color:var(--muted);margin:-6px 0 12px;">متوسط ${a.n} شهر كامل (${a.label}) — ثابت مهما غيرت الفلاتر</div>
+
+      <div class="cards" style="margin-bottom:12px;">
+
+        ${_avgCard('📦 متوسط كل المصاريف العامة', a.total, 'في الشهر')}
+
+        ${_avgCard('📋 المصاريف الثابتة', a.fixed, 'بنود يدوي + التصنيفات المعتمدة')}
+
+        ${_avgCard('⛽ البنزين', a.fuel, 'كل المشاريع')}
+
+        ${_avgCard('🚗 العربيات والبنزين', c('سيارات وبنزين'), '')}
+
+        ${_avgCard('💰 المرتبات والمسحوبات', c('مرتبات ومسحوبات'), '')}
+
+        ${_avgCard('🤝 مسحوبات الشركاء', c('مسحوبات شركاء'), '')}
+
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">${rest.map(([k, v]) => `<span class="pill" style="background:var(--cream);">${qEsc(k)}: <b>${fmt(v)} ج</b></span>`).join('')}</div>`;
+
+  } catch(e) { if (box()) box().innerHTML = `<div class="msg err" style="display:block;">مقدرتش أحسب المتوسط: ${qEsc(e.message || e)}</div>`; }
+
+}
+
+
+
+/* ── صفحة تسعير الشغل ── */
+
+const PRC_KEY = 'lm_pricingDraft';
+
+const PRC_HPD = 9; // ساعات يوم الشغل
+
+const PRC_TABLES = { wood: '🪵 تكاليف الخشب', paint: '🎨 تكاليف الدهانات', other: '🔩 إكسسوارات وبنود تانية' };
+
+let PRC = null, PRC_AUTO = null;
+
+function prcBlank(){
+
+  return { name:'', hoursMonth:'', fixedMonth:'', admin:'', crew:[{ n:'', days:'', hpd:PRC_HPD, wage:'' }],
+
+    wood:[{ name:'', qty:'', price:'' }], paint:[{ name:'', qty:'', price:'' }], other:[{ name:'', qty:'', price:'' }],
+
+    waste:'', transport:'', profit:40, offer:'' };
+
+}
+
+function prcNum(v){ const x = Number(v); return isFinite(x) && x > 0 ? x : 0; }
+
+function prcSave(){ try { localStorage.setItem(PRC_KEY, JSON.stringify(PRC)); } catch(e){} }
+
+function prcCalc(){
+
+  const fixedBase = PRC.fixedMonth === '' ? PRC_AUTO.fixed : prcNum(PRC.fixedMonth);
+
+  const fixedMonth = fixedBase + prcNum(PRC.admin);
+
+  const hoursMonth = PRC.hoursMonth === '' ? PRC_AUTO.hours : prcNum(PRC.hoursMonth);
+
+  const rate = hoursMonth ? fixedMonth / hoursMonth : 0;
+
+  let hours = 0, workerDays = 0, labor = 0;
+
+  PRC.crew.forEach(r => {
+
+    const d = prcNum(r.n) * prcNum(r.days);
+
+    workerDays += d;
+
+    hours += d * prcNum(r.hpd);
+
+    labor += d * (r.wage === '' ? PRC_AUTO.wage : prcNum(r.wage));
+
+  });
+
+  const sum = k => PRC[k].reduce((s, r) => s + (r.qty === '' ? 1 : prcNum(r.qty)) * prcNum(r.price), 0);
+
+  const wood = sum('wood'), paint = sum('paint'), other = sum('other');
+
+  const waste = (wood + paint) * prcNum(PRC.waste) / 100;
+
+  const load = hours * rate, transport = prcNum(PRC.transport);
+
+  const cost = load + labor + wood + paint + other + waste + transport;
+
+  const pct = prcNum(PRC.profit), target = cost * (1 + pct / 100);
+
+  return { fixedMonth, hoursMonth, rate, hours, workerDays, labor, wood, paint, other, waste, load, transport, cost, pct, target, offer: prcNum(PRC.offer) };
+
+}
+
+function prcInput(path, val, ph, type){
+
+  return `<input type="${type || 'number'}" min="0" step="any" autocomplete="off" data-prc="${path}" value="${qEsc(String(val))}" placeholder="${qEsc(String(ph || ''))}">`;
+
+}
+
+function prcDelBtn(k, i){ return `<button type="button" class="btn btn-outline btn-sm" data-prc-del="${k}" data-i="${i}" title="حذف">✕</button>`; }
+
+function prcTablesHtml(){
+
+  const crew = `<div class="panel"><h3>👷 الصنايعية ومدة الشغل</h3>
+
+    <div class="tbl-wrap"><table><thead><tr><th>عدد الصنايعية</th><th>عدد الأيام</th><th>ساعات اليوم</th><th>يومية الواحد (ج)</th><th>الساعات</th><th></th></tr></thead><tbody>
+
+    ${PRC.crew.map((r, i) => `<tr><td>${prcInput(`crew.${i}.n`, r.n, 'مثلا 3')}</td><td>${prcInput(`crew.${i}.days`, r.days, 'مثلا 7')}</td>
+
+      <td>${prcInput(`crew.${i}.hpd`, r.hpd, PRC_HPD)}</td><td>${prcInput(`crew.${i}.wage`, r.wage, Math.round(PRC_AUTO.wage))}</td>
+
+      <td style="font-weight:800;" id="prc-crew-${i}">0</td><td>${prcDelBtn('crew', i)}</td></tr>`).join('')}
+
+    </tbody></table></div>
+
+    <button type="button" class="btn btn-outline btn-sm" data-prc-add="crew" style="margin-top:8px;">+ مجموعة صنايعية</button></div>`;
+
+  const mats = Object.entries(PRC_TABLES).map(([k, title]) => `<div class="panel"><h3>${title}</h3>
+
+    <div class="tbl-wrap"><table><thead><tr><th style="width:45%;">البند</th><th>الكمية</th><th>سعر الوحدة (ج)</th><th>الإجمالي</th><th></th></tr></thead><tbody>
+
+    ${PRC[k].map((r, i) => `<tr><td>${prcInput(`${k}.${i}.name`, r.name, 'اسم البند', 'text')}</td><td>${prcInput(`${k}.${i}.qty`, r.qty, 1)}</td>
+
+      <td>${prcInput(`${k}.${i}.price`, r.price, 0)}</td><td style="font-weight:800;" id="prc-${k}-${i}">0</td><td>${prcDelBtn(k, i)}</td></tr>`).join('')}
+
+    </tbody></table></div>
+
+    <button type="button" class="btn btn-outline btn-sm" data-prc-add="${k}" style="margin-top:8px;">+ بند</button></div>`).join('');
+
+  return crew + mats;
+
+}
+
+function prcUpdate(){
+
+  const c = prcCalc(), set = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+
+  PRC.crew.forEach((r, i) => set(`prc-crew-${i}`, fmt(prcNum(r.n) * prcNum(r.days) * prcNum(r.hpd))));
+
+  Object.keys(PRC_TABLES).forEach(k => PRC[k].forEach((r, i) => set(`prc-${k}-${i}`, fmt((r.qty === '' ? 1 : prcNum(r.qty)) * prcNum(r.price)))));
+
+  set('prc-rate', c.hoursMonth
+
+    ? `تحميل الساعة = ${fmt(c.fixedMonth)} ÷ ${fmt(c.hoursMonth)} ساعة = <b>${c.rate.toFixed(1)} ج / ساعة</b>`
+
+    : `<span style="color:var(--red);">⚠️ مفيش ساعات متسجلة — اكتب ساعات شغل المصنع في الشهر، وإلا التحميل هيتحسب صفر</span>`);
+
+  const line = (l, v, sub) => `<tr><td>${l}${sub ? ` <span style="color:var(--muted);font-size:11px;">${sub}</span>` : ''}</td><td style="font-weight:800;">${fmt(v)} ج</td></tr>`;
+
+  set('prc-breakdown', `<div class="tbl-wrap"><table><tbody>
+
+    ${line('تحميل المصاريف الثابتة', c.load, `${fmt(c.hours)} ساعة (${fmt(c.workerDays)} يومية)`)}
+
+    ${line('أجور الصنايعية', c.labor)}${line('الخشب', c.wood)}${line('الدهانات', c.paint)}${line('إكسسوارات وبنود تانية', c.other)}
+
+    ${line('الهالك', c.waste)}${line('نقل وبنزين الشغلانة', c.transport)}
+
+    <tr style="background:var(--dark);color:var(--gold);"><td style="font-weight:800;">إجمالي التكلفة</td><td style="font-weight:800;">${fmt(c.cost)} ج</td></tr>
+
+    </tbody></table></div>`);
+
+  const profit = c.target - c.cost;
+
+  set('prc-target', c.cost ? `<div class="cards" style="margin-bottom:0;">
+
+    ${_avgCard('💵 سعر البيع المقترح', c.target, `مكسب ${c.pct}% على التكلفة`)}
+
+    ${_avgCard('📈 صافي مكسبك', profit, `${(c.target ? profit / c.target * 100 : 0).toFixed(1)}% من سعر البيع`)}</div>`
+
+    : '<div class="empty">دخّل الصنايعية أو الخامات عشان يطلع السعر</div>');
+
+  let verdict = '<div class="empty">اكتب السعر اللي هتقوله للعميل</div>';
+
+  if (c.offer && c.cost) {
+
+    const net = c.offer - c.cost, onCost = net / c.cost * 100;
+
+    const state = net < 0 ? ['var(--red)', `❌ خسران ${fmt(-net)} ج`]
+
+      : c.offer + 0.5 < c.target ? ['var(--gold-dim)', `⚠️ كسبان ${fmt(net)} ج بس أقل من هدفك بـ ${fmt(c.target - c.offer)} ج`]
+
+      : ['var(--green)', `✅ كسبان ${fmt(net)} ج — محقق هدفك${c.offer - c.target > 0.5 ? ` وزيادة ${fmt(c.offer - c.target)} ج` : ''}`];
+
+    verdict = `<div style="font-size:17px;font-weight:800;color:${state[0]};">${state[1]}</div>
+
+      <div style="font-size:12.5px;color:var(--muted);margin-top:6px;">${onCost.toFixed(1)}% على التكلفة — ${(net / c.offer * 100).toFixed(1)}% من سعر البيع<br>أقل سعر من غير خسارة: <b>${fmt(c.cost)} ج</b></div>`;
+
+  } else if (c.offer) verdict = '<div class="empty">دخّل التكاليف الأول</div>';
+
+  set('prc-verdict', verdict);
+
+}
+
+async function renderPricing(token){
+
+  try {
+
+    const [fx, empRes] = await Promise.all([fxLoadModel(), apiGet('listEmployees').catch(() => ({ employees: [] }))]);
+
+    if (isStaleNav(token)) return;
+
+    const a = avgStats(fx);
+
+    const wages = ((empRes && empRes.employees) || []).map(e => Number(e.dailyRate) || 0).filter(v => v > 0);
+
+    PRC_AUTO = { fixed: a.fixed, hours: Math.round(a.hours), wage: wages.length ? Math.round(wages.reduce((s, v) => s + v, 0) / wages.length) : 0 };
+
+    PRC = prcBlank();
+
+    try { Object.assign(PRC, JSON.parse(localStorage.getItem(PRC_KEY) || '{}')); } catch(e){}
+
+    const field = (label, html) => `<div class="af-field"><label>${label}</label>${html}</div>`;
+
+    document.getElementById('content').innerHTML = `
+
+      <div id="prc-root">
+
+      <style>
+
+        #prc-root input{ width:100%; box-sizing:border-box; min-width:70px; padding:8px 9px; border:1px solid var(--border); border-radius:8px; font-family:inherit; font-size:13px; background:var(--white); color:inherit; }
+
+      </style>
+
+      <div class="panel"><h3>متوسطاتك الشهرية <span style="font-size:12px;color:var(--muted);font-weight:600;">${a.label}</span></h3>
+
+        <div class="cards" style="margin-bottom:0;">
+
+          ${_avgCard('📋 مصاريف ثابتة', a.fixed, 'في الشهر')}
+
+          ${_avgCard('⛽ بنزين', a.fuel, fx.selCats.includes('سيارات وبنزين') ? 'العام منه داخل في الثابتة' : 'مش داخل في الثابتة')}
+
+          ${_avgCard('👷 متوسط اليومية', PRC_AUTO.wage, wages.length ? `من ${wages.length} صنايعي` : 'اكتبها يدوي')}
+
+          <div class="card"><div class="label">⏱️ ساعات الشغل</div><div class="value gold">${fmt(PRC_AUTO.hours)}</div><div style="font-size:11px;color:var(--muted);">متوسط ${a.hoursMonths} شهر متسجل</div></div>
+
+        </div>
+
+        ${fx.manual.length ? '' : '<div class="msg err" style="display:block;margin-top:10px;">⚠️ مفيش بنود ثابتة يدوي (إيجار / كهربا) متسجلة — ضيفها من صفحة المصاريف الثابتة، وإلا التحميل هيطلع أقل من الحقيقة.</div>'}
+
+      </div>
+
+      <div class="panel"><h3>تحميل المصاريف الثابتة</h3>
+
+        <div class="adv-filter" style="margin-bottom:10px;">
+
+          ${field('اسم الشغلانة / العميل', prcInput('name', PRC.name, 'مطبخ أ. محمد', 'text'))}
+
+          ${field('المصاريف الثابتة في الشهر', prcInput('fixedMonth', PRC.fixedMonth, Math.round(PRC_AUTO.fixed)))}
+
+          ${field('مرتبات إدارية في الشهر (لو عايز تحمّلها)', prcInput('admin', PRC.admin, 0))}
+
+          ${field('ساعات شغل المصنع كله في الشهر', prcInput('hoursMonth', PRC.hoursMonth, PRC_AUTO.hours))}
+
+        </div>
+
+        <div id="prc-rate" style="font-size:13px;"></div>
+
+      </div>
+
+      <div id="prc-tables">${prcTablesHtml()}</div>
+
+      <div class="panel"><h3>مصاريف الشغلانة</h3>
+
+        <div class="adv-filter" style="margin-bottom:0;">
+
+          ${field('نسبة الهالك على الخشب والدهانات %', prcInput('waste', PRC.waste, 0))}
+
+          ${field('نقل وبنزين خاص بالشغلانة (ج)', prcInput('transport', PRC.transport, 0))}
+
+        </div>
+
+      </div>
+
+      <div class="panel"><h3>ملخص التكلفة</h3><div id="prc-breakdown"></div></div>
+
+      <div class="grid2">
+
+        <div class="panel" style="min-width:0;"><h3>١) عايز أكسب كام %</h3>
+
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">${[30, 40, 50, 60].map(p => `<button type="button" class="btn btn-outline btn-sm" data-prc-pct="${p}">${p}%</button>`).join('')}</div>
+
+          <div style="margin-bottom:12px;">${prcInput('profit', PRC.profit, 40)}</div><div id="prc-target"></div></div>
+
+        <div class="panel" style="min-width:0;"><h3>٢) عندي سعر — هكسب ولا لأ؟</h3>
+
+          <div style="margin-bottom:12px;">${prcInput('offer', PRC.offer, 'السعر المعروض على العميل')}</div><div id="prc-verdict"></div></div>
+
+      </div>
+
+      <button type="button" class="btn btn-outline" data-prc-reset="1">↺ تسعيرة جديدة</button>
+
+      </div>`;
+
+    const root = document.getElementById('prc-root');
+
+    root.addEventListener('input', e => {
+
+      const path = e.target.dataset.prc; if (!path) return;
+
+      const p = path.split('.');
+
+      if (p.length === 3) PRC[p[0]][+p[1]][p[2]] = e.target.value; else PRC[p[0]] = e.target.value;
+
+      prcSave(); prcUpdate();
+
+    });
+
+    root.addEventListener('click', async e => {
+
+      const b = e.target.closest('button'); if (!b) return;
+
+      const d = b.dataset;
+
+      const redraw = () => { document.getElementById('prc-tables').innerHTML = prcTablesHtml(); };
+
+      const blankRow = k => k === 'crew' ? { n:'', days:'', hpd:PRC_HPD, wage:'' } : { name:'', qty:'', price:'' };
+
+      if (d.prcAdd) { PRC[d.prcAdd].push(blankRow(d.prcAdd)); redraw(); }
+
+      else if (d.prcDel) { PRC[d.prcDel].splice(+d.i, 1); if (!PRC[d.prcDel].length) PRC[d.prcDel].push(blankRow(d.prcDel)); redraw(); }
+
+      else if (d.prcPct) { PRC.profit = +d.prcPct; root.querySelector('[data-prc="profit"]').value = d.prcPct; }
+
+      else if (d.prcReset) {
+
+        if (!(await openGenConfirm('تمسح التسعيرة دي وتبدأ من الأول؟', 'امسح'))) return;
+
+        try { localStorage.removeItem(PRC_KEY); } catch(err){}
+
+        goTo('pricing'); return;
+
+      }
+
+      else return;
+
+      prcSave(); prcUpdate();
+
+    });
+
+    prcUpdate();
+
+  } catch(err){ showError(err); }
+
+}
+
+
 
 /* ── صفحة "المصاريف الثابتة" ── */
 async function fxRenderPage(token){
