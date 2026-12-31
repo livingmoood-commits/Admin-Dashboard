@@ -5464,6 +5464,10 @@ async function payrollOpenWeeklyReportModal(data){
   // الحالي) — راجع تعليق PAY_DAILY_RATES فوق لتفاصيل الباج.
   const monthRates = await _dailyRatesForOpenMonth_();
   if (_wrToken !== _wrOpenModalToken) return; // اتفتح كارت تاني/دوسة تانية في الوقت ده — متستبدلش محتواه
+  // الأسبوع الافتراضي = اللي فيه النهاردة (آخر أسبوع بدأ لحد النهاردة)؛ شهر قديم = آخر أسبوع، شهر جاي = الأول
+  const now = new Date();
+  const todayIso = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  const curWeek = Math.max(0, weeks.reduce((last, w, i) => ((w.dayDates || [])[0] <= todayIso ? i : last), -1));
   const empNames = (data.rows || []).map(r => r.name).filter(Boolean);
   const empChecklistHtml = empNames.length ? empNames.map(name => `
     <label class="wr-emp-row checked" onchange="this.classList.toggle('checked', this.querySelector('input').checked)">
@@ -5480,7 +5484,7 @@ async function payrollOpenWeeklyReportModal(data){
     <div class="field" style="margin-bottom:14px;">
       <label>الأسبوع</label>
       <select class="d-input" id="wrWeekSelect">
-        ${weeks.map((w,i) => `<option value="${i}">الأسبوع ${i + 1} (${qEsc(w.label)})</option>`).join('')}
+        ${weeks.map((w,i) => `<option value="${i}" ${i === curWeek ? 'selected' : ''}>الأسبوع ${i + 1} (${qEsc(w.label)})</option>`).join('')}
       </select>
     </div>
     <div class="field" style="margin-bottom:14px;">
