@@ -9958,6 +9958,34 @@ async function showProjectLaborModal_(project){
     document.getElementById('cardDetailBody').classList.add('cd-wide');
   } catch (err) { openCardModal(`<div class="cd-head"><h3>عمالة ${qEsc(project)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div><div class="msg err" style="display:block;">خطأ: ${qEsc(err.message || err)}</div>`); }
 }
+// ملخص مصاريف المشروع بالتصنيف — التصنيف من كلام البند نفسه، وأول تصنيف يطابق هو اللي بيتاخد
+const PEX_CATS_ = [
+  ['🚚 نقل ومشال', /^(نقل|مشال|شيال|تشوين|عتال|ونش|بتشيل)/],
+  ['🩹 لزق شريط وصينية', /^(لزق|لصق|شريط|صينيه|صواني)/],
+  ['🎨 خامات دهانات', /^(دهان|معجون|سيلر|بويه|بويات|تنر|صنفره|ورنيش)/],
+  ['🪵 خامات خشب', /^(خشب|اخشاب|ابلكاش|كونتر|mdf|hdf|موسكي|قشره|زان$|ارو$)/],
+  ['🔩 مجر ومفصلات واكسسوار', /^(مجر|مفصل|مقبض|مقابض|اكسسوار|مسمار|مسامير)/]
+];
+function pexCat_(desc){
+  const words = String(desc || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+    .split(/[^a-z0-9\u0621-\u064A]+/).map(w => w.replace(/^(و?ال|و?لل|و)(?=.{3})/, ''));
+  const c = PEX_CATS_.find(([, re]) => words.some(w => re.test(w)));
+  return c ? c[0] : '📦 أخرى';
+}
+function pexSummaryHtml_(weeks){
+  const by = {};
+  weeks.forEach(w => w.items.forEach(it => {
+    const k = pexCat_(it.desc), g = by[k] = by[k] || { sum: 0, items: [] };
+    g.sum += Number(it.amount) || 0; g.items.push(it);
+  }));
+  const keys = PEX_CATS_.map(c => c[0]).concat('📦 أخرى').filter(k => by[k]);
+  if (!keys.length) return '';
+  return `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin-bottom:10px;max-height:220px;overflow-y:auto;">${keys.map(k => `
+    <details style="flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
+      <summary style="cursor:pointer;font-size:12px;">${k} (${by[k].items.length})<div style="font-size:16px;font-weight:800;">${fmt(by[k].sum)} ج</div></summary>
+      ${by[k].items.map(it => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding-top:5px;"><span>${qEsc(it.desc)}</span><b>${fmt(it.amount)} ج</b></div>`).join('')}
+    </details>`).join('')}</div>`;
+}
 async function showProjectExpensesModal_(project){
   openCardModal(`<div class="cd-head"><h3>مصاريف ${qEsc(project)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div><div class="loading-row">جاري التحميل...</div>`);
   document.getElementById('cardDetailBody').classList.add('cd-wide');
@@ -9969,6 +9997,7 @@ async function showProjectExpensesModal_(project){
     openCardModal(`
       <div class="cd-head"><h3>إجمالي مصاريف ${qEsc(project)} — ${fmt(total)} ج</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">من شيت المشروع في "متابعة صرف المشاريع" — كل أسبوع وبنوده.</div>
+      ${pexSummaryHtml_(weeks)}
       <div style="max-height:460px;overflow-y:auto;">
       ${weeks.length ? weeks.slice().reverse().map(w => `
         <div style="margin-bottom:10px;">
