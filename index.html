@@ -44,6 +44,7 @@
   html[data-theme="dark"] #qMailModal, html[data-theme="dark"] #pMailModal, html[data-theme="dark"] #changePassModal,
   html[data-theme="dark"] #genConfirmModal, html[data-theme="dark"] #genPromptModal, html[data-theme="dark"] #cellNoteModal,
   html[data-theme="dark"] #empEditModal, html[data-theme="dark"] #cardDetailModal{ background:rgba(225,218,208,.72); }
+  html[data-theme="dark"] #pexPop{ background:rgba(225,218,208,.72) !important; }
   /* شريط عنوان المشروع (غامق في الوضع العادي): ألوان فاتحة هنا = بعد القلب بيبقى غامق والاسم أبيض والأرقام دهبي واضح */
   html[data-theme="dark"] .main .cost-day-head{ background:#e9e4dc !important; color:#15120f !important; }
   html[data-theme="dark"] .main .cost-day-head b{ color:#000 !important; }
@@ -9972,19 +9973,33 @@ function pexCat_(desc){
   const c = PEX_CATS_.find(([, re]) => words.some(w => re.test(w)));
   return c ? c[0] : '📦 أخرى';
 }
+let PEX_GROUPS_ = [];
 function pexSummaryHtml_(weeks){
   const by = {};
   weeks.forEach(w => w.items.forEach(it => {
-    const k = pexCat_(it.desc), g = by[k] = by[k] || { sum: 0, items: [] };
+    const k = pexCat_(it.desc), g = by[k] = by[k] || { name: k, sum: 0, items: [] };
     g.sum += Number(it.amount) || 0; g.items.push(it);
   }));
-  const keys = PEX_CATS_.map(c => c[0]).concat('📦 أخرى').filter(k => by[k]);
-  if (!keys.length) return '';
-  return `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin-bottom:10px;max-height:220px;overflow-y:auto;">${keys.map(k => `
-    <details style="flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
-      <summary style="cursor:pointer;font-size:12px;">${k} (${by[k].items.length})<div style="font-size:16px;font-weight:800;">${fmt(by[k].sum)} ج</div></summary>
-      ${by[k].items.map(it => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding-top:5px;"><span>${qEsc(it.desc)}</span><b>${fmt(it.amount)} ج</b></div>`).join('')}
-    </details>`).join('')}</div>`;
+  PEX_GROUPS_ = PEX_CATS_.map(c => c[0]).concat('📦 أخرى').filter(k => by[k]).map(k => by[k]);
+  if (!PEX_GROUPS_.length) return '';
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-bottom:10px;">${PEX_GROUPS_.map((g, i) => `
+    <button type="button" onclick="pexOpenPop_(${i})" style="all:unset;box-sizing:border-box;cursor:pointer;border:1px solid rgba(128,128,128,.3);border-radius:8px;padding:8px 10px;font-size:12px;">
+      ${g.name} (${g.items.length})<div style="font-size:16px;font-weight:800;">${fmt(g.sum)} ج</div>
+    </button>`).join('')}</div>`;
+}
+function pexOpenPop_(i){
+  const g = PEX_GROUPS_[i];
+  if (!g) return;
+  const pop = document.createElement('div');
+  pop.id = 'pexPop';
+  pop.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;';
+  pop.onclick = e => { if (e.target === pop || e.target.closest('.cd-close')) pop.remove(); };
+  const items = g.items.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  pop.innerHTML = `<div style="background:var(--white);color:var(--dark);border-radius:14px;padding:16px;width:100%;max-width:560px;max-height:80vh;display:flex;flex-direction:column;">
+    <div class="cd-head"><h3>${g.name} — ${fmt(g.sum)} ج</h3><button type="button" class="cd-close">&times;</button></div>
+    <div class="tbl-wrap" style="overflow-y:auto;min-height:0;"><table><tbody>${items.map(it => `<tr><td style="width:105px;">${qEsc(it.date || '')}</td><td>${qEsc(it.desc)}</td><td style="width:100px;"><b>${fmt(it.amount)} ج</b></td></tr>`).join('')}</tbody></table></div>
+  </div>`;
+  document.body.appendChild(pop);
 }
 async function showProjectExpensesModal_(project){
   openCardModal(`<div class="cd-head"><h3>مصاريف ${qEsc(project)}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div><div class="loading-row">جاري التحميل...</div>`);
