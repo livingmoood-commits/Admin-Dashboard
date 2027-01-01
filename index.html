@@ -1590,8 +1590,7 @@
     <p>هتتغير كلمة السر بتاعتك في نظام Living Mood</p>
     <div class="field pw-wrap" style="margin-bottom:12px;"><input type="password" id="cp-old" placeholder="كلمة السر الحالية" autocomplete="current-password"><button type="button" class="pw-eye" onclick="pwToggle(this)" tabindex="-1" aria-label="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
     <div class="field pw-wrap" style="margin-bottom:12px;"><input type="password" id="cp-new" placeholder="كلمة السر الجديدة" autocomplete="new-password"><button type="button" class="pw-eye" onclick="pwToggle(this)" tabindex="-1" aria-label="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
-    <div class="field pw-wrap" style="margin-bottom:16px;"><input type="p
-assword" id="cp-confirm" placeholder="تأكيد كلمة السر الجديدة" autocomplete="new-password"><button type="button" class="pw-eye" onclick="pwToggle(this)" tabindex="-1" aria-label="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+    <div class="field pw-wrap" style="margin-bottom:16px;"><input type="password" id="cp-confirm" placeholder="تأكيد كلمة السر الجديدة" autocomplete="new-password"><button type="button" class="pw-eye" onclick="pwToggle(this)" tabindex="-1" aria-label="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
     <div class="msg" id="cpStatus" style="margin-bottom:14px;"></div>
     <div class="q-confirm-btns">
       <button class="btn btn-primary" id="cpSaveBtn" data-hotkey-save onclick="submitChangePassword()">حفظ</button>
@@ -5278,8 +5277,7 @@ async function payrollAppendTempRows_(box, data){
       <div class="d-input pay-cell pay-add" title="${qEsc(r.project)}" style="${boxStyle}">
         <div>${r.wage ? fmt(r.wage) : '—'}${r.hours && r.hours !== 9 ? ` (${r.hours} س)` : ''}</div>
         ${r.eve ? `<div>🌙 ${fmt(r.eve)}</div>` : ''}
-        <div style="font-size:9.5px;font-weight:400;max-width:66px;margin:0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
-;">${qEsc(r.project)}</div>
+        <div style="font-size:9.5px;font-weight:400;max-width:66px;margin:0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${qEsc(r.project)}</div>
       </div>` : `<div class="d-input pay-cell" style="${boxStyle}"></div>`).join('');
     return `<td style="padding:2px;"><div style="display:flex;flex-direction:column;gap:2px;">${boxes}</div></td>`;
   };
@@ -8846,8 +8844,7 @@ function dRenderRows(){
           <div class="d-quick-wrap">
             <button type="button" class="d-quick-tag-btn" title="إضافة سريعة بعد المكتوب" onclick="dToggleQuickTag(${r._id}, this)">+ سريع</button>
             <button type="button" id="d-emp-btn-${r._id}" class="d-quick-tag-btn" style="min-width:0;padding:12px 14px;" title="اختيار موظف — هيتكتب (الاسم - مسحوبات)" onclick="dToggleEmployeeTag(${r._id}, this)">🧑</button>
-            <button type="button" id="d-car-btn-${r._id}" class="d-quick-tag-btn" style="min-width:0;padding:12px 14px;" title="عربية — ب
-نزين أو صيانة" onclick="dToggleCarTag(${r._id}, this)">🚗</button>
+            <button type="button" id="d-car-btn-${r._id}" class="d-quick-tag-btn" style="min-width:0;padding:12px 14px;" title="عربية — بنزين أو صيانة" onclick="dToggleCarTag(${r._id}, this)">🚗</button>
             <button type="button" id="d-note-btn-${r._id}" class="d-quick-tag-btn d-note-btn${r.note ? ' has-note' : ''}" style="min-width:0;padding:12px 14px;" title="${r.note ? 'فيه ملاحظة — دوس تعدّلها' : 'إضافة ملاحظة (بتتسجل Note على الخلية في الشيت)'}" onclick="dToggleNotePopup(${r._id}, this)">📝</button>
           </div>
         </div>
@@ -12324,8 +12321,7 @@ async function revPickProject_(pr){
 function revUpdateHead(){
   const head = document.getElementById('revTabHead'); if (!head) return;
   const count = REV_STATE.entries.length;
-  head.innerHTML = `<b>${qEsc(REV_STATE.project || '—')}</b><span class="sub">${count} إير
-اد${count===1?'':''} — إجمالي المسجل: ${fmt(REV_STATE.loggedTotal)} ج — الإجمالي الكلي: ${fmt(REV_STATE.total)} ج</span>`;
+  head.innerHTML = `<b>${qEsc(REV_STATE.project || '—')}</b><span class="sub">${count} إيراد${count===1?'':''} — إجمالي المسجل: ${fmt(REV_STATE.loggedTotal)} ج — الإجمالي الكلي: ${fmt(REV_STATE.total)} ج</span>`;
 }
 async function revLoadEntries(){
   const listBox = document.getElementById('revListBox'); if (!listBox) return;
@@ -15931,8 +15927,7 @@ function qBuildPdfHtml(forPreview){
     <div class="date-row"><strong>التاريخ:</strong> ${date}</div>
     <div class="client-box">
       ${c.engineer ? `<div class="client-row"><span class="client-lbl">موجه إلى:</span><span class="client-val">${qEsc(c.engineer)}</span></div>` : ''}
-      ${c.address ? `<div class="client-row"><span class="client-lbl">العنوان / المشروع:</span><span class="client-val">${qEsc(c.address)}
-</span></div>` : ''}
+      ${c.address ? `<div class="client-row"><span class="client-lbl">العنوان / المشروع:</span><span class="client-val">${qEsc(c.address)}</span></div>` : ''}
     </div>
     ${discAmt > 0 ? `<div style="background:#2C5F3A;color:#fff;text-align:center;padding:8px 14px;border-radius:5px;font-size:13px;font-weight:700;margin-bottom:14px;">• خصم خاص ${fmt((QSTATE.discount&&QSTATE.discount.percent)||0)}% — ${fmt(discAmt)} جنيه</div>` : ''}
     <br/>
@@ -19477,8 +19472,7 @@ function toRenderMiAddBox() {
       <button type="button" class="btn btn-outline btn-sm" id="toMiAddRowBtn">+ ضيف بند تاني</button>
       <span class="to-mi-count">${TO_MI_DRAFT.rows.length} بند</span>
     </div>
-    <button type="button" class="btn btn-primary" i
-d="to_mi_add" style="margin-top:10px;">حفظ (${TO_MI_DRAFT.rows.length})</button>
+    <button type="button" class="btn btn-primary" id="to_mi_add" style="margin-top:10px;">حفظ (${TO_MI_DRAFT.rows.length})</button>
     <div class="msg" id="to-mi-msg"></div>
   `;
   // الكتابة في أي حقل بتحدّث الحالة المحلية بس — من غير أي إعادة رسم أو مسح للفوكس
