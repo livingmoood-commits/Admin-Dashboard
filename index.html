@@ -8641,9 +8641,19 @@ async function renderDailyExpenses(token) {
             <input type="text" inputmode="numeric" class="d-input" id="d-bulk-count" value="5" style="width:56px;text-align:center;" onkeypress="return /[0-9]/.test(event.key)">
             <button type="button" class="btn btn-outline btn-sm" id="d-bulk-add-btn">+ إضافة عدد أسطر</button>
           </div>
+          <button type="button" class="btn btn-outline btn-sm" id="d-paste-btn">📋 لصق كشف سريع</button>
           <button type="button" class="btn btn-primary" id="d-save-all" data-hotkey-save>حفظ</button>
           <div style="font-weight:800;font-size:15px;">الإجمالي: <span id="d-total" style="color:var(--red);">0</span> ج</div>
           <div class="msg" id="d-msg"></div>
+        </div>
+        <div id="d-paste-box" style="display:none;margin-top:12px;padding:12px;border:1.5px dashed var(--border);border-radius:10px;background:var(--bg,#faf9f6);">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:700;">الصق السطور هنا (كل بند في سطر): <code>اسم البند	المبلغ</code> أو <code>المبلغ اسم البند</code> أو <code>اسم البند - المبلغ</code> (ويدعم الأرقام العربي ٠١٢٣).</div>
+          <textarea id="d-paste-ta" rows="7" style="width:100%;border:1.5px solid var(--border);border-radius:8px;padding:8px;font:inherit;resize:vertical;direction:rtl;" placeholder="مثال:&#10;خامات دهانات	2000&#10;قهوة وفطار	150&#10;2400 زياد متولي الأسترچي"></textarea>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="d-paste-apply">إضافة السطور للجدول</button>
+            <button type="button" class="btn btn-outline btn-sm" id="d-paste-cancel">إلغاء</button>
+            <span id="d-paste-preview" style="font-size:12px;font-weight:700;color:var(--muted);"></span>
+          </div>
         </div>
       </div>
       <div class="panel">
@@ -8675,6 +8685,73 @@ async function renderDailyExpenses(token) {
       for (let i = 0; i < n; i++) DSTATE.rows.push(dNewRow());
       dRenderRows();
       dSaveDraft();
+    });
+    const _dParseBulkLine = (raw) => {
+      const toEn = s => String(s || '').replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).replace(/[۰-۹]/g, c => c.charCodeAt(0) - 1776);
+      const line = toEn(raw).replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '').trim();
+      if (!line) return null;
+      const cleanNum = s => {
+        const v = String(s || '').replace(/[,٬\sجنيهج]+/g, '').trim();
+        return /^\d+(?:\.\d+)?$/.test(v) ? Number(v) : null;
+      };
+      // 1) مفصول بـ Tab (زي الكوبي من Excel / Google Sheets / ملاحظاتنا)
+      if (line.includes('\t')) {
+        const parts = line.split('\t').map(x => x.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          const n0 = cleanNum(parts[0]), n1 = cleanNum(parts[1]);
+          if (n1 !== null && n1 > 0) return { desc: parts[0], amount: n1, project: parts[2] || '' };
+          if (n0 !== null && n0 > 0) return { desc: parts[1], amount: n0, project: parts[2] || '' };
+        }
+      }
+      // 2) مفصول بشرطة أو نقطتين أو فاصلة في الآخر (اسم البند - 2000)
+      let m = line.match(/^(.+?)\s*[-–—:,|]\s*([\d,٬]+(?:\.\d+)?)\s*(?:جنيه|ج\.?م?|ج)?$/);
+      if (m) {
+        const amt = cleanNum(m[2]);
+        if (amt !== null && amt > 0) return { desc: m[1].trim(), amount: amt, project: '' };
+      }
+      // 3) المبلغ في الأول (2000 خامات دهانات — زي الدفتر)
+      m = line.match(/^([\d,٬]+(?:\.\d+)?)\s*(?:جنيه|ج\.?م?|ج)?\s*[-–—:,|]?\s+(.+)$/);
+      if (m) {
+        const amt = cleanNum(m[1]);
+        if (amt !== null && amt > 0) return { desc: m[2].trim(), amount: amt, project: '' };
+      }
+      // 4) المبلغ في الآخر بمسافة (خامات دهانات 2000)
+      m = line.match(/^(.+?)\s+([\d,٬]+(?:\.\d+)?)\s*(?:جنيه|ج\.?م?|ج)?$/);
+      if (m) {
+        const amt = cleanNum(m[2]);
+        if (amt !== null && amt > 0) return { desc: m[1].trim(), amount: amt, project: '' };
+      }
+      return null;
+    };
+    const _dParseBulkText = txt => String(txt || '').split(/\r?\n/).map(_dParseBulkLine).filter(Boolean);
+    const _dPasteBox = document.getElementById('d-paste-box');
+    const _dPasteTa = document.getElementById('d-paste-ta');
+    const _dPastePrev = document.getElementById('d-paste-preview');
+    const _dUpdatePastePrev = () => {
+      const items = _dParseBulkText(_dPasteTa.value);
+      const sum = items.reduce((s, r) => s + r.amount, 0);
+      _dPastePrev.textContent = items.length ? `تم قراءة ${items.length} سطر — الإجمالي: ${fmt(sum)} ج` : '';
+    };
+    document.getElementById('d-paste-btn').addEventListener('click', () => {
+      const open = _dPasteBox.style.display !== 'none';
+      _dPasteBox.style.display = open ? 'none' : 'block';
+      if (!open) { _dPasteTa.focus(); _dUpdatePastePrev(); }
+    });
+    document.getElementById('d-paste-cancel').addEventListener('click', () => { _dPasteBox.style.display = 'none'; });
+    _dPasteTa.addEventListener('input', _dUpdatePastePrev);
+    document.getElementById('d-paste-apply').addEventListener('click', () => {
+      const items = _dParseBulkText(_dPasteTa.value);
+      if (!items.length) { _dPastePrev.textContent = '⚠️ ملقتش سطور فيها اسم ومبلغ واضح'; return; }
+      const keep = DSTATE.rows.filter(r => String(r.desc || '').trim() || String(r.amount || '').trim());
+      const added = items.map(it => ({ _id: Math.random(), desc: it.desc, amount: String(it.amount), project: it.project || '', note: '', debtAllocation: null }));
+      DSTATE.rows = keep.concat(added);
+      dRenderRows();
+      dSaveDraft();
+      _dPasteTa.value = '';
+      _dPastePrev.textContent = '';
+      _dPasteBox.style.display = 'none';
+      const sum = items.reduce((s, r) => s + r.amount, 0);
+      if (typeof showToast === 'function') showToast(`✔ تمت إضافة ${items.length} سطر (${fmt(sum)} ج) — راجعهم واضغط حفظ`);
     });
     document.getElementById('d-save-all').addEventListener('click', dSaveAll);
     document.getElementById('d-confirm-saved-top').addEventListener('click', dConfirmAlreadySaved);
