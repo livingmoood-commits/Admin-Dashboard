@@ -1530,6 +1530,7 @@
     <button data-page="projectSpend"><span class="icon">&#128202;</span><span class="label">مصاريف المشاريع</span></button>
     <button data-page="debts"><span class="icon">&#128308;</span><span class="label">ديون</span></button>
     <button data-page="partnerWithdrawals"><span class="icon">&#129309;</span><span class="label">مسحوبات شركاء</span></button>
+    <button data-page="archive"><span class="icon">&#128451;</span><span class="label">الأرشيف</span></button>
     <div class="sep"></div>
     <div class="nav-section-label">Work Flow</div>
     <button data-page="taskOrganize" data-wf-group="1"><span class="icon">&#128221;</span><span class="label">Work Flow</span></button>
@@ -3717,6 +3718,7 @@ const PAGES = {
   partnerWithdrawals: { title:'مسحوبات شركاء', sub:'مسحوبات الشركاء التلاتة — عمود لكل واحد، وإجمالي تحت كل عمود + إجمالي كلي', render: renderPartnerWithdrawals },
   taskOrganize:   { title:'تنظيم المهام', sub:'شغل الصنايعية اليومي، خريطة الأسبوع، تايم بلاننج المشاريع، وتقرير يومي/اسبوعي — في صفحة واحدة', render: renderTaskOrganize },
   materials:      { title:'الخامات', sub:'مخزون كل خامة وكل استخدام منها — لأي مشروع وليه', render: renderMaterials },
+  archive:        { title:'الأرشيف', sub:'السنين المقفولة — مفيش حاجة بتتحمل غير لما تفتحها', render: renderArchive },
   projectPlanning:{ title:'بنود المشاريع', sub:'تايم بلاننج — كل بند لكل مشروع، وحالته', render: renderProjectPlanning }
 };
 
@@ -15106,6 +15108,76 @@ function pwQuick(kind){
   pwSetDateInput_('pwFrom', f.from);
   pwSetDateInput_('pwTo', f.to);
   pwApplyFilter_();
+}
+
+/* ═══════════════════ صفحة الأرشيف ═══════════════════ */
+let ARC = { year: '', file: null, tab: '', rows: [] };
+// من غير كاش localStorage — داتا الأرشيف كبيرة ومش محتاجة تتخزن في المتصفح
+async function arcGet_(action, params){
+  const d = await _apiFetch(API_URL + '?' + _apiGetQs(action, params || {}).toString());
+  if (d && d.error) throw new Error(d.error);
+  return d;
+}
+async function arcStep_(load, draw){
+  const token = _navToken, box = document.getElementById('content');
+  const step = ARC.step = (ARC.step || 0) + 1;
+  box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
+  try {
+    const d = await load();
+    if (isStaleNav(token) || step !== ARC.step) return;
+    draw(box, d);
+  } catch (err) {
+    if (isStaleNav(token) || step !== ARC.step) return;
+    box.innerHTML = `<div class="panel"><div class="msg err" style="display:block;">خطأ: ${qEsc(err.message || err)}</div><button class="btn btn-sm" onclick="renderArchive()">رجوع</button></div>`;
+  }
+}
+function arcCards_(items, icon){
+  return items.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;">${items.map((t, i) => `<button type="button" class="btn btn-outline" data-i="${i}" style="padding:18px 10px;">${icon} ${qEsc(t)}</button>`).join('')}</div>` : '<div class="empty">مفيش حاجة هنا</div>';
+}
+function arcPanel_(box, crumbs, body){
+  box.innerHTML = `<div class="panel"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">${crumbs.map((c, i) => `<button type="button" class="btn btn-sm btn-outline" data-c="${i}">${qEsc(c[0])}</button>`).join('')}</div>${body}</div>`;
+  box.querySelectorAll('[data-c]').forEach(b => b.onclick = crumbs[b.dataset.c][1]);
+}
+function arcPick_(box, fn){ box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => fn(+b.dataset.i)); }
+function renderArchive(){
+  if (DEMO_MODE) { document.getElementById('content').innerHTML = '<div class="empty">الأرشيف مش متاح في النسخة التجريبية</div>'; return; }
+  arcStep_(() => arcGet_('listArchiveYears'), (box, d) => {
+    arcPanel_(box, [], arcCards_(d.years || [], '📁'));
+    arcPick_(box, i => arcYear_(d.years[i]));
+  });
+}
+function arcYear_(year){
+  ARC.year = year;
+  arcStep_(() => arcGet_('listArchiveFiles', { year }), (box, d) => {
+    arcPanel_(box, [['→ السنين', renderArchive]], `<h3 style="margin-bottom:10px;">${qEsc(year)} — عايز تشوف إيه؟</h3>` + arcCards_(d.files.map(f => f.name), '📄'));
+    arcPick_(box, i => arcFile_(d.files[i]));
+  });
+}
+function arcFile_(file){
+  ARC.file = file;
+  arcStep_(() => arcGet_('listArchiveTabs', { year: ARC.year, id: file.id }), (box, d) => {
+    arcPanel_(box, [['→ السنين', renderArchive], [ARC.year, () => arcYear_(ARC.year)]], `<h3 style="margin-bottom:10px;">${qEsc(file.name)}</h3>` + arcCards_(d.tabs, '🗂️'));
+    arcPick_(box, i => arcTab_(d.tabs[i]));
+  });
+}
+function arcTab_(tab){
+  ARC.tab = tab;
+  arcStep_(() => arcGet_('getArchiveTab', { year: ARC.year, id: ARC.file.id, tab }), (box, d) => {
+    ARC.rows = d.rows || [];
+    arcPanel_(box, [['→ السنين', renderArchive], [ARC.year, () => arcYear_(ARC.year)], [ARC.file.name, () => arcFile_(ARC.file)]],
+      `<h3>${qEsc(tab)}</h3>${d.truncated ? `<div class="msg err" style="display:block;">معروض أول 3000 صف من ${fmt(d.total)}</div>` : ''}
+       <input id="arcQ" placeholder="🔍 دوّر بالاسم أو التاريخ أو المشروع..." style="width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;margin:8px 0;">
+       <div id="arcCount" style="font-size:12px;color:var(--muted);margin-bottom:6px;"></div>
+       <div class="tbl-wrap" style="max-height:65vh;overflow:auto;"><table><tbody id="arcBody"></tbody></table></div>`);
+    const draw = () => {
+      const q = document.getElementById('arcQ').value.trim().toLowerCase();
+      const list = q ? ARC.rows.filter(r => r.join(' ').toLowerCase().includes(q)) : ARC.rows;
+      document.getElementById('arcCount').textContent = list.length + ' صف';
+      document.getElementById('arcBody').innerHTML = list.map(r => `<tr>${r.map(v => `<td>${qEsc(v)}</td>`).join('')}</tr>`).join('');
+    };
+    document.getElementById('arcQ').oninput = draw;
+    draw();
+  });
 }
 
 async function renderPartnerWithdrawals(token){
