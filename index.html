@@ -8410,12 +8410,27 @@ function pdOpenForm_(i, k){
   pdDrawForm_();
 }
 function pdRec_(name){ return PD.data.records.find(r => r.name === name); }
+// سجلات فورم الدفعة: المؤرشف والخالص مستخبيين، والأعلى في نسبة الباقي فوق
+function pdClientOpts_(selected){
+  return PD.data.records.map(r => {
+    const rest = r.total - pdSum_(r.rows);
+    return { r, rest, ratio: r.total > 0 ? rest / r.total : -1 }; // من غير إجمالي = آخر القايمة
+  }).filter(x => x.r.name === selected || (!x.r.archived && !(x.r.total > 0 && x.rest <= 0.01)))
+    .sort((a, b) => b.ratio - a.ratio || b.rest - a.rest)
+    .map(({ r, rest, ratio }) => {
+      const left = Math.round(ratio * 100);
+      const info = r.total <= 0 ? '⚪ ' + r.name + ' — من غير إجمالي'
+        : rest <= 0.01 ? '✅ ' + r.name + ' — خالص'
+        : (left > 50 ? '🔴 ' : left > 20 ? '🟠 ' : '🟢 ') + r.name + ' — باقي ' + fmt(rest) + ' ج (' + left + '%)';
+      return `<option value="${qEsc(r.name)}" ${r.name === selected ? 'selected' : ''}>${qEsc(info)}</option>`;
+    }).join('');
+}
 function pdDrawForm_(){
   const d = PD.data, style = 'width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;';
   const items = PDF.items.map((it, n) => {
     
     return `<div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px;">
-      <div class="field"><label>سجل العميل</label><select style="${style}" ${PDF.edit ? 'disabled' : ''} onchange="pdPick_(${n},this.value)"><option value="">— اختار —</option>${d.records.filter(r => !r.archived || r.name === it.customer).map(r => `<option value="${qEsc(r.name)}" ${r.name === it.customer ? 'selected' : ''}>${qEsc(r.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>سجل العميل</label><select style="${style}" ${PDF.edit ? 'disabled' : ''} class="pd-client" onchange="pdPick_(${n},this.value)"><option value="">— اختار —</option>${pdClientOpts_(it.customer)}</select></div>
       <div class="field"><label>المشروع (نشط أو أرشيف)</label>${pdPair_(it.project, `PDF.items[${n}].project=this.value;pdDrawForm_()`, { disabled: !!PDF.edit })}</div>
       <div class="field" style="margin:0;"><label>المبلغ (ج)</label><input type="number" min="0" step="any" style="${style}" value="${it.amount}" oninput="PDF.items[${n}].amount=this.value;pdSplitNote_()"></div>
       ${PDF.split && PDF.items.length > 2 ? `<button type="button" class="btn btn-sm btn-danger" style="margin-top:8px;" onclick="PDF.items.splice(${n},1);pdDrawForm_()">شيل الجزء ده</button>` : ''}
@@ -20605,7 +20620,7 @@ async function matHistDoDelete(usageId){
     close();
     cur = s; s.classList.add('lm-sel-open');
     pop = document.createElement('div');
-    pop.className = 'lm-sel-pop' + (s.classList.contains('pd-note') ? ' wrap' : '');
+    pop.className = 'lm-sel-pop' + (s.classList.contains('pd-note') || s.classList.contains('pd-client') ? ' wrap' : '');
     let search = null;
     if (s.options.length > 10) {
       search = document.createElement('input');
