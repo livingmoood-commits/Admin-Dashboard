@@ -1590,7 +1590,8 @@
     <p>هتتغير كلمة السر بتاعتك في نظام Living Mood</p>
     <div class="field pw-wrap" style="margin-bottom:12px;"><input type="password" id="cp-old" placeholder="كلمة السر الحالية" autocomplete="current-password"><button type="button" class="pw-eye" onclick="pwToggle(this)" tabindex="-1" aria-label="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
     <div class="field pw-wrap" style="margin-bottom:12px;"><input type="password" id="cp-new" placeholder="كلمة السر الجديدة" autocomplete="new-password"><button type="button" class="pw-eye" onclick="pwToggle(this)" tabindex="-1" aria-label="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
-    <div class="field pw-wrap" style="margin-bottom:16px;"><input type="password" id="cp-confirm" placeholder="تأكيد كلمة السر الجديدة" autocomplete="new-password"><button type="button" class="pw-eye" onclick="pwToggle(this)" tabindex="-1" aria-label="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+    <div class="field pw-wrap" style="margin-bottom:16px;"><input type="p
+assword" id="cp-confirm" placeholder="تأكيد كلمة السر الجديدة" autocomplete="new-password"><button type="button" class="pw-eye" onclick="pwToggle(this)" tabindex="-1" aria-label="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
     <div class="msg" id="cpStatus" style="margin-bottom:14px;"></div>
     <div class="q-confirm-btns">
       <button class="btn btn-primary" id="cpSaveBtn" data-hotkey-save onclick="submitChangePassword()">حفظ</button>
@@ -1705,7 +1706,10 @@ function _authGet(k) {
   try { return localStorage.getItem(k); } catch (e) { return null; }
 }
 function _apiGetQs(action, params) {
-  return new URLSearchParams({ action, ...Object.fromEntries(Object.entries(params || {}).map(([k,v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v])) });
+  const base = { action, ...Object.fromEntries(Object.entries(params || {}).map(([k,v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v])) };
+  const token = _authGet('lm_sessionToken');
+  if (token && !DEMO_MODE) base.token = token;
+  return new URLSearchParams(base);
 }
 const _livePageKeys = new Map();
 let _liveRendering = false; // true وقت إعادة الرسم اللايف — الصفحات بتحافظ فيه على الفلاتر/التاب المفتوح
@@ -2074,6 +2078,13 @@ async function _apiFetchCore(url, opts, _retryCount) {
     if (!res.ok) throw new Error(`السيرفر ردّ بخطأ (${res.status}) — لازم تعمل Deploy > Manage deployments > Edit > New version لآخر نسخة من الكود`);
     throw new Error('السيرفر رجّع رد مش مفهوم (مش JSON) — تأكد إن رابط الـ Web App صحيح ومعمول Deploy بآخر نسخة');
   }
+  if (data.authError && !DEMO_MODE) {
+    ['lm_loggedIn', 'lm_userName', 'lm_userRole', 'lm_sessionToken'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+    try { apiCacheClear(); } catch (e) {}
+    try { sessionStorage.clear(); } catch (e) {}
+    if (document.getElementById('loginWrap') === null) window.location.reload();
+    throw new Error(data.error || 'انتهت الجلسة، برجاء تسجيل الدخول مرة أخرى');
+  }
   if (data.error) throw new Error(data.error);
   return data;
 }
@@ -2132,6 +2143,7 @@ function _genRequestId(){
 async function apiPost(action, payload) {
   if (DEMO_MODE) return demoApiPost(action, payload); // النسخة التجريبية — مفيش أي حفظ حقيقي
   const actor = _authGet('lm_userName') || '';
+  const token = _authGet('lm_sessionToken') || '';
   // ⚠️ requestId ثابت لنفس الطلب — نفس القيمة بتتبعت في كل محاولات الإعادة
   // التلقائية جوه _apiFetch لأنها بتستخدم نفس الـ body، فلو الطلب كان فعلاً
   // اتنفذ في السيرفر قبل كده، السيرفر هيرجع نفس النتيجة القديمة تاني من غير
@@ -2143,7 +2155,7 @@ async function apiPost(action, payload) {
   const data = await _apiFetch(postUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // بيتفادى CORS preflight
-    body: JSON.stringify({ action, actor, requestId, ...payload })
+    body: JSON.stringify({ action, actor, token, requestId, ...payload })
   });
   // ⚡ تسجيل الدخول مش بيغيّر أي بيانات — منمسحش الكاش، عشان أول صفحة بعد الدخول تفتح فورًا من الكاش وتتحدث في الخلفية
   if (action !== 'login') apiCacheClear(); // أي POST معناه البيانات اتغيرت — امسح الكاش عشان القراءة الجاية تكون طازة
@@ -3918,7 +3930,16 @@ function showError(err){
     }
     return;
   }
-  document.getElementById('content').innerHTML = `<div class="panel"><div class="msg err" style="display:block;">حصل خطأ: ${msg}</div></div>`;
+  const contentEl = document.getElementById('content');
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  const msgEl = document.createElement('div');
+  msgEl.className = 'msg err';
+  msgEl.style.display = 'block';
+  msgEl.textContent = 'حصل خطأ: ' + msg;
+  panel.appendChild(msgEl);
+  contentEl.innerHTML = '';
+  contentEl.appendChild(panel);
 }
 
 /* ================= Dashboard ================= */
@@ -5257,7 +5278,8 @@ async function payrollAppendTempRows_(box, data){
       <div class="d-input pay-cell pay-add" title="${qEsc(r.project)}" style="${boxStyle}">
         <div>${r.wage ? fmt(r.wage) : '—'}${r.hours && r.hours !== 9 ? ` (${r.hours} س)` : ''}</div>
         ${r.eve ? `<div>🌙 ${fmt(r.eve)}</div>` : ''}
-        <div style="font-size:9.5px;font-weight:400;max-width:66px;margin:0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${qEsc(r.project)}</div>
+        <div style="font-size:9.5px;font-weight:400;max-width:66px;margin:0 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+;">${qEsc(r.project)}</div>
       </div>` : `<div class="d-input pay-cell" style="${boxStyle}"></div>`).join('');
     return `<td style="padding:2px;"><div style="display:flex;flex-direction:column;gap:2px;">${boxes}</div></td>`;
   };
@@ -8824,7 +8846,8 @@ function dRenderRows(){
           <div class="d-quick-wrap">
             <button type="button" class="d-quick-tag-btn" title="إضافة سريعة بعد المكتوب" onclick="dToggleQuickTag(${r._id}, this)">+ سريع</button>
             <button type="button" id="d-emp-btn-${r._id}" class="d-quick-tag-btn" style="min-width:0;padding:12px 14px;" title="اختيار موظف — هيتكتب (الاسم - مسحوبات)" onclick="dToggleEmployeeTag(${r._id}, this)">🧑</button>
-            <button type="button" id="d-car-btn-${r._id}" class="d-quick-tag-btn" style="min-width:0;padding:12px 14px;" title="عربية — بنزين أو صيانة" onclick="dToggleCarTag(${r._id}, this)">🚗</button>
+            <button type="button" id="d-car-btn-${r._id}" class="d-quick-tag-btn" style="min-width:0;padding:12px 14px;" title="عربية — ب
+نزين أو صيانة" onclick="dToggleCarTag(${r._id}, this)">🚗</button>
             <button type="button" id="d-note-btn-${r._id}" class="d-quick-tag-btn d-note-btn${r.note ? ' has-note' : ''}" style="min-width:0;padding:12px 14px;" title="${r.note ? 'فيه ملاحظة — دوس تعدّلها' : 'إضافة ملاحظة (بتتسجل Note على الخلية في الشيت)'}" onclick="dToggleNotePopup(${r._id}, this)">📝</button>
           </div>
         </div>
@@ -12301,7 +12324,8 @@ async function revPickProject_(pr){
 function revUpdateHead(){
   const head = document.getElementById('revTabHead'); if (!head) return;
   const count = REV_STATE.entries.length;
-  head.innerHTML = `<b>${qEsc(REV_STATE.project || '—')}</b><span class="sub">${count} إيراد${count===1?'':''} — إجمالي المسجل: ${fmt(REV_STATE.loggedTotal)} ج — الإجمالي الكلي: ${fmt(REV_STATE.total)} ج</span>`;
+  head.innerHTML = `<b>${qEsc(REV_STATE.project || '—')}</b><span class="sub">${count} إير
+اد${count===1?'':''} — إجمالي المسجل: ${fmt(REV_STATE.loggedTotal)} ج — الإجمالي الكلي: ${fmt(REV_STATE.total)} ج</span>`;
 }
 async function revLoadEntries(){
   const listBox = document.getElementById('revListBox'); if (!listBox) return;
@@ -15138,7 +15162,7 @@ const QCFG = {
 let QSTATE = { subpage:'home', customer:null, rows:[], discount:{percent:0,amount:0}, dollar:QCFG.defaultDollar };
 let _qActionToken = 0; // بيتزود كل ما نبدأ عملية async جوه صفحة الكوتيشن — لو المستخدم غيّر الصفحة أو بدأ عملية تانية قبل ما القديمة تخلص، بنلغي كتابة النتيجة القديمة فوق الشاشة
 
-const qEsc = s => (s||'').toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const qEsc = s => (s||'').toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const qNum = v => parseFloat((v+'').replace(/,/g,'')) || 0;
 function qNewRow(){ return { _id:Math.random(), category:'', unit:'', description:'', qty:1, price:0, notes:'', highlight:null }; }
 // بيبني اسم ملف نظيف للـ PDF من اسم المشروع/العميل (بيشيل رموز ممنوعة في أسماء الملفات)
@@ -15907,7 +15931,8 @@ function qBuildPdfHtml(forPreview){
     <div class="date-row"><strong>التاريخ:</strong> ${date}</div>
     <div class="client-box">
       ${c.engineer ? `<div class="client-row"><span class="client-lbl">موجه إلى:</span><span class="client-val">${qEsc(c.engineer)}</span></div>` : ''}
-      ${c.address ? `<div class="client-row"><span class="client-lbl">العنوان / المشروع:</span><span class="client-val">${qEsc(c.address)}</span></div>` : ''}
+      ${c.address ? `<div class="client-row"><span class="client-lbl">العنوان / المشروع:</span><span class="client-val">${qEsc(c.address)}
+</span></div>` : ''}
     </div>
     ${discAmt > 0 ? `<div style="background:#2C5F3A;color:#fff;text-align:center;padding:8px 14px;border-radius:5px;font-size:13px;font-weight:700;margin-bottom:14px;">• خصم خاص ${fmt((QSTATE.discount&&QSTATE.discount.percent)||0)}% — ${fmt(discAmt)} جنيه</div>` : ''}
     <br/>
@@ -16831,10 +16856,12 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
     // كاش خالص على تسجيل الدخول، وده بيحل تحديدًا مشكلة "بيتكتب صح ومش بيدخل"
     // اللي كانت بتظهر أكتر على الموبايل بسبب كاش الشبكة/المتصفح لطلبات الـ GET.
     const data = await apiPost('login', { name, pass }); // apiPost بيرمي Error لو data.error موجودة
+    if (!DEMO_MODE && !data.token) throw new Error('السيرفر قديم ومش بيرجّع توكن جلسة — لازم تنشر آخر نسخة من Apps Script الأول');
     // ⚠️ 2026-10-22: الدخول بيتحفظ في localStorage (مش sessionStorage) — فبيفضل مسجّل في كل التابات وبعد قفل المتصفح لحد ما تعمل تسجيل خروج
     localStorage.setItem('lm_loggedIn', '1');
-    localStorage.setItem('lm_userName', name);
+    localStorage.setItem('lm_userName', data.name || name);
     localStorage.setItem('lm_userRole', data.role || '');
+    if (!DEMO_MODE && data.token) localStorage.setItem('lm_sessionToken', data.token);
     document.getElementById('loginWrap').remove(); // مش hide بس — لازم يتشال من الـ DOM خالص عشان كروم يبطل يقترح باسورد "Hazem" المحفوظ في أي حقل تاني في الصفحة
     document.getElementById('appRoot').style.display = 'flex';
     applyRoleAccess();
@@ -16908,7 +16935,11 @@ document.addEventListener('keydown', (e)=>{
 async function logout(){
   const ok = await openGenConfirm('هل تريد تسجيل الخروج؟', 'تسجيل الخروج');
   if (!ok) return;
-  ['lm_loggedIn', 'lm_userName', 'lm_userRole'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+  if (!DEMO_MODE && _authGet('lm_sessionToken')) {
+    try { await apiPost('logout', {}); } catch (e) {}
+  }
+  ['lm_loggedIn', 'lm_userName', 'lm_userRole', 'lm_sessionToken'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+  apiCacheClear();
   sessionStorage.clear();
   window.location.reload(); // بديل بسيط وآمن بدل إظهار فورم اللوجن تاني، وبيضمن مفيش أي بواقي من الصفحة القديمة تأثر على كروم
 }
@@ -16965,7 +16996,12 @@ async function _loadBuildVersion(){
 // setTimeout بـ0 بتضمن إن كل تعريفات المتغيرات (حتى اللي تحت في الملف) تكون
 // خلصت قبل ما أول render فعلي يحصل، مهما كانت آخر صفحة كانت مفتوحة.
 setTimeout(function _bootApp(){
-  if (_authGet('lm_loggedIn') === '1') {
+  const hasValidSession = _authGet('lm_loggedIn') === '1' && (DEMO_MODE || !!_authGet('lm_sessionToken'));
+  if (!hasValidSession && !DEMO_MODE && _authGet('lm_loggedIn') === '1') {
+    ['lm_loggedIn', 'lm_userName', 'lm_userRole', 'lm_sessionToken'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+    try { apiCacheClear(); } catch (e) {}
+  }
+  if (hasValidSession) {
     document.getElementById('loginWrap').remove();
     document.getElementById('appRoot').style.display = 'flex';
     applyRoleAccess();
@@ -19441,7 +19477,8 @@ function toRenderMiAddBox() {
       <button type="button" class="btn btn-outline btn-sm" id="toMiAddRowBtn">+ ضيف بند تاني</button>
       <span class="to-mi-count">${TO_MI_DRAFT.rows.length} بند</span>
     </div>
-    <button type="button" class="btn btn-primary" id="to_mi_add" style="margin-top:10px;">حفظ (${TO_MI_DRAFT.rows.length})</button>
+    <button type="button" class="btn btn-primary" i
+d="to_mi_add" style="margin-top:10px;">حفظ (${TO_MI_DRAFT.rows.length})</button>
     <div class="msg" id="to-mi-msg"></div>
   `;
   // الكتابة في أي حقل بتحدّث الحالة المحلية بس — من غير أي إعادة رسم أو مسح للفوكس
