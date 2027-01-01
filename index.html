@@ -15113,15 +15113,36 @@ function pwQuick(kind){
 /* ═══════════════════ صفحة الأرشيف ═══════════════════ */
 let ARC = { year: '', file: null, tab: '', rows: [] };
 // من غير كاش localStorage — داتا الأرشيف كبيرة ومش محتاجة تتخزن في المتصفح
+const arcMemo = new Map(); // اللي اتفتح مرة مبيتحملش تاني — الرجوع فوري
 async function arcGet_(action, params){
+  const key = action + JSON.stringify(params || {});
+  if (arcMemo.has(key)) return arcMemo.get(key);
   const d = await _apiFetch(API_URL + '?' + _apiGetQs(action, params || {}).toString());
   if (d && d.error) throw new Error(d.error);
+  if (action !== 'previewYearCleanup') arcMemo.set(key, d);
   return d;
+}
+// تجميع التابات بالشهر
+function arcMonth_(name){
+  const day = name.match(/^(\d{4})-(\d{2})-\d{2}/);
+  if (day) return AR_ARC_MONTHS[day[2] - 1] + ' ' + day[1];
+  const det = name.match(/^تفاصيل المرتبات شهر (\d+)$/);
+  if (det) return AR_ARC_MONTHS[det[1] - 1] + ' 2026';
+  const m = AR_ARC_MONTHS.find(x => name.includes(x));
+  return m ? m + ' ' + ((name.match(/20\d\d/) || [''])[0]) : 'عام';
+}
+const AR_ARC_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+function arcGrouped_(tabs){
+  if (!tabs.length) return '<div class="empty">مفيش حاجة هنا</div>';
+  const groups = {};
+  tabs.forEach((t, i) => (groups[arcMonth_(t).trim()] = groups[arcMonth_(t).trim()] || []).push(i));
+  const order = k => k === 'عام' ? -1 : (Number((k.match(/20\d\d/) || [2026])[0]) * 12 + AR_ARC_MONTHS.findIndex(m => k.startsWith(m)));
+  return Object.keys(groups).sort((a, b) => order(b) - order(a)).map(k => `<h4 style="margin:14px 0 8px;">${k}</h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;">${groups[k].map(i => `<button type="button" class="btn btn-outline btn-sm" data-i="${i}" style="padding:10px;">${qEsc(tabs[i])}</button>`).join('')}</div>`).join('');
 }
 async function arcStep_(load, draw){
   const token = _navToken, box = document.getElementById('content');
   const step = ARC.step = (ARC.step || 0) + 1;
-  box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
+  box.innerHTML = '<div class="loading-row">جاري التحميل... (أول فتحة بتاخد ثواني)</div><button type="button" class="btn btn-sm btn-outline" onclick="ARC.step++;renderArchive()">→ رجوع</button>';
   try {
     const d = await load();
     if (isStaleNav(token) || step !== ARC.step) return;
@@ -15135,15 +15156,16 @@ function arcCards_(items, icon){
   return items.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;">${items.map((t, i) => `<button type="button" class="btn btn-outline" data-i="${i}" style="padding:18px 10px;">${icon} ${qEsc(t)}</button>`).join('')}</div>` : '<div class="empty">مفيش حاجة هنا</div>';
 }
 function arcPanel_(box, crumbs, body){
-  box.innerHTML = `<div class="panel"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">${crumbs.map((c, i) => `<button type="button" class="btn btn-sm btn-outline" data-c="${i}">${qEsc(c[0])}</button>`).join('')}</div>${body}</div>`;
+  box.innerHTML = `<div class="panel"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">${crumbs.length ? `<button type="button" class="btn btn-sm btn-primary" data-c="${crumbs.length - 1}">→ رجوع</button>` : ''}${crumbs.map((c, i) => `<button type="button" class="btn btn-sm btn-outline" data-c="${i}">${qEsc(c[0].replace('→ ', ''))}</button>`).join('')}</div>${body}</div>`;
   box.querySelectorAll('[data-c]').forEach(b => b.onclick = crumbs[b.dataset.c][1]);
 }
 function arcPick_(box, fn){ box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => fn(+b.dataset.i)); }
 function renderArchive(){
   if (DEMO_MODE) { document.getElementById('content').innerHTML = '<div class="empty">الأرشيف مش متاح في النسخة التجريبية</div>'; return; }
   arcStep_(() => arcGet_('listArchiveYears'), (box, d) => {
-    arcPanel_(box, [], arcCards_(d.years || [], '📁'));
+    arcPanel_(box, [], arcCards_(d.years || [], '📁') + `<div style="margin-top:20px;border-top:1px solid var(--border);padding-top:14px;"><button type="button" class="btn btn-danger" id="arcCleanBtn">🧹 تصفية 2026 من الشيتات الشغالة</button></div>`);
     arcPick_(box, i => arcYear_(d.years[i]));
+    document.getElementById('arcCleanBtn').onclick = arcClean_;
   });
 }
 function arcYear_(year){
@@ -15156,7 +15178,7 @@ function arcYear_(year){
 function arcFile_(file){
   ARC.file = file;
   arcStep_(() => arcGet_('listArchiveTabs', { year: ARC.year, id: file.id }), (box, d) => {
-    arcPanel_(box, [['→ السنين', renderArchive], [ARC.year, () => arcYear_(ARC.year)]], `<h3 style="margin-bottom:10px;">${qEsc(file.name)}</h3>` + arcCards_(d.tabs, '🗂️'));
+    arcPanel_(box, [['→ السنين', renderArchive], [ARC.year, () => arcYear_(ARC.year)]], `<h3 style="margin-bottom:10px;">${qEsc(file.name)}</h3>` + arcGrouped_(d.tabs));
     arcPick_(box, i => arcTab_(d.tabs[i]));
   });
 }
@@ -15173,10 +15195,39 @@ function arcTab_(tab){
       const q = document.getElementById('arcQ').value.trim().toLowerCase();
       const list = q ? ARC.rows.filter(r => r.join(' ').toLowerCase().includes(q)) : ARC.rows;
       document.getElementById('arcCount').textContent = list.length + ' صف';
-      document.getElementById('arcBody').innerHTML = list.map(r => `<tr>${r.map(v => `<td>${qEsc(v)}</td>`).join('')}</tr>`).join('');
+      // أول صفين (العنوان والرؤوس) بيتميزوا
+      document.getElementById('arcBody').innerHTML = list.map(r => `<tr${!q && ARC.rows.indexOf(r) < 2 ? ' style="background:var(--cream);font-weight:800;"' : ''}>${r.map(v => `<td>${qEsc(v)}</td>`).join('')}</tr>`).join('');
     };
     document.getElementById('arcQ').oninput = draw;
     draw();
+  });
+}
+
+function arcClean_(){
+  arcStep_(() => arcGet_('previewYearCleanup'), (box, d) => {
+    const total = d.daily.length + d.payroll.length;
+    const list = (title, tabs) => `<details style="margin-bottom:8px;"><summary style="cursor:pointer;font-weight:800;">${title} (${tabs.length} تاب)</summary>${tabs.map(t => `<div style="font-size:12px;padding:2px 10px;">${qEsc(t)}</div>`).join('')}</details>`;
+    arcPanel_(box, [['→ السنين', renderArchive]], `<h3 style="margin-bottom:10px;">هيتشال من الشيتات الشغالة</h3>
+      ${list('مصاريف يومية 2026', d.daily)}${list('مرتبات يناير – أكتوبر 2026', d.payroll)}
+      <p style="font-size:12.5px;color:var(--muted);margin:10px 0;">نوفمبر وديسمبر بيفضلوا عشان ترحيل المرتبات. الخزنة والديون والدفعات والمشاريع مبتتلمسش في المرحلة دي. أي تاب اتغيّر بعد نسخة الأرشيف مش هيتمسح.</p>
+      ${total ? `<input id="arcConfirm" placeholder="اكتب 2026 للتأكيد" style="padding:9px;border:1px solid var(--border);border-radius:8px;margin-inline-end:8px;"><button type="button" class="btn btn-danger" id="arcGo">امسح ${total} تاب</button><div id="arcMsg" style="margin-top:10px;font-weight:700;"></div>` : '<div class="empty">مفيش حاجة تتصفى</div>'}`);
+    const go = document.getElementById('arcGo');
+    if (go) go.onclick = async () => {
+      const msg = document.getElementById('arcMsg'), confirm = document.getElementById('arcConfirm').value.trim();
+      if (confirm !== '2026') { msg.textContent = 'اكتب 2026 الأول'; return; }
+      go.disabled = true;
+      let done = 0, res, skipped = [];
+      try {
+        do {
+          msg.textContent = `جاري التصفية... اتمسح ${done} من ${total}. متقفلش الصفحة.`;
+          res = await apiPost('runYearCleanup', { confirm, skip: skipped });
+          if (!res || res.error) throw new Error((res && res.error) || 'مفيش رد');
+          done += res.removed;
+          skipped = skipped.concat(res.skipped);
+        } while (res.more);
+        msg.innerHTML = `✔ اتمسح ${done} تاب.` + (skipped.length ? `<br>متمسحش (مختلف عن نسخة الأرشيف): ${skipped.map(qEsc).join('، ')}` : '');
+      } catch (err) { msg.textContent = `خطأ بعد مسح ${done}: ${err.message || err}`; go.disabled = false; }
+    };
   });
 }
 
