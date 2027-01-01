@@ -1679,17 +1679,14 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbzstJuI5EKdabQmOIechewi
 // كاش بسيط في الذاكرة لطلبات GET (نفس الـ action+params بيرجع من الكاش لو لسه طازة)
 // بيسرّع التنقل بين الصفحات وبيقلل عدد الطلبات لسيرفر الـ Apps Script (اللي بطيء أصلًا في الـ cold start)
 const _apiCache = new Map();
-const API_CACHE_TTL_MS = 30000; // ⚠️ رفعناها من 20 لـ30 ثانية — التنقل بين الصفحات (رجوع لصفحة زرتها قبل شوية) بيبقى فوري أكتر من غير ما تعرض بيانات قديمة بشكل ملموس
-// ⚠️ إضافة: بعض القوايم بتتغيّر نادرًا جدًا (مشاريع، موظفين، عملاء) — مفيش داعي
-// نعتبرها "قديمة" بعد 20 ثانية بس زي بيانات الخزنة/المصاريف اللي بتتغيّر باستمرار.
-// TTL أطول للقوايم دي بيقلل عدد الطلبات لسيرفر Apps Script بشكل ملموس أثناء
-// التنقل بين الصفحات (مفيش داعي تتجاب تاني كل شوية لو محدش غيّرها فعليًا).
+const API_CACHE_TTL_MS = 60000; // 60 ثانية — وأي حفظ (POST) بيمسح الكاش فوراً فمفيش بيانات قديمة
+// قوايم نادرًا ما تتغيّر (مشاريع، موظفين، عملاء...) — كاش 5 دقايق
 const _API_LONG_TTL_ACTIONS = new Set([
   'listProjects', 'listProjectsSummary', 'listEmployees', 'quoteListCustomers',
   'payListCustomers', 'listMiProjects', 'listFinishedMiProjects', 'listFixedExpenses',
   'getTaskOrganizeCraftsmen', 'getWorkflowMeta', 'listDailyExpenseDays'
 ]);
-const API_CACHE_TTL_MS_LONG = 120000; // دقيقتين
+const API_CACHE_TTL_MS_LONG = 300000; // 5 دقايق
 function _apiCacheTtlFor(action){ return _API_LONG_TTL_ACTIONS.has(action) ? API_CACHE_TTL_MS_LONG : API_CACHE_TTL_MS; }
 // ⚠️ إضافة: طلبات GET شغالة دلوقتي (لسه مردودش) — مفتاحها action+params. لو
 // اتنين مكان مختلفين في نفس الصفحة طلبوا نفس الـ action+params في نفس اللحظة
@@ -1738,19 +1735,33 @@ function apiCacheClear() { _apiCache.clear(); _lsClearAll(); if (typeof fxInvali
 // بيتحدّث في goTo() بالصفحة الحالية — مستخدم عشان نعرف لو التحديث الصامت في الخلفية
 // لسه يستاهل يترسم على الشاشة، أو المستخدم خرج من الصفحة دي خلاص
 let _currentPage = null;
+let _bgRenderTimer = null;
 
 // بيبعت نفس الطلب تاني في الخلفية (من غير ما حد ينتظره)، وبيحدّث الكاش، وبيعيد رسم
-// الصفحة بهدوء لو المستخدم لسه واقف في نفس الصفحة ونفس التوكن (يعني ملحقش يتنقل لحاجة تانية)
+// الصفحة فقط لو البيانات اتغيّرت فعلاً (مع تجميع كذا رد في رسمة واحدة)
 function _refreshInBackground(action, params, key, url) {
-  if (_inFlight.has(key)) return; // ⚠️ فيه طلب شغال بالفعل بنفس الـ key (من apiGet أو تحديث خلفية تاني) — منبعتش نسخة تانية
+  if (_inFlight.has(key)) return;
   const pageAtCall = _currentPage, tokenAtCall = _navToken;
   const promise = _apiFetch(url).then(data => {
+    const prev = _apiCache.get(key);
+    let same = false;
+    if (prev && prev.data !== undefined) {
+      try { same = JSON.stringify(prev.data) === JSON.stringify(data); } catch (e) {}
+    }
     _apiCache.set(key, { t: Date.now(), data });
+    if (same) return; // البيانات مطابقة تماماً — مفيش داعي نعيد رسم الصفحة أو نكتب في localStorage
     _lsSet(key, data);
-    // ⚡ لو البيانات الطازة دي من مدخلات المصاريف الثابتة، الحساب القديم بيتمسح عشان إعادة الرسم تاخد الأرقام الجديدة
     if (typeof fxInvalidate === 'function' && /^(getTreasuryMoves|listFixedExpenses|listHoursEntries|listProjects|listDebts|listEmployees|payrollListDetailsForMonth)$/.test(action)) fxInvalidate();
-    if (pageAtCall && tokenAtCall === _navToken && PAGES[pageAtCall]) PAGES[pageAtCall].render(tokenAtCall);
-  }).catch(() => { /* فشل تحديث الخلفية — البيانات المعروضة (القديمة) تفضل زي ما هي، مفيش داعي نزعج المستخدم */ })
+    if (pageAtCall && tokenAtCall === _navToken && PAGES[pageAtCall]) {
+      if (_bgRenderTimer) clearTimeout(_bgRenderTimer);
+      _bgRenderTimer = setTimeout(() => {
+        _bgRenderTimer = null;
+        if (pageAtCall === _currentPage && tokenAtCall === _navToken && PAGES[pageAtCall]) {
+          PAGES[pageAtCall].render(tokenAtCall);
+        }
+      }, 150);
+    }
+  }).catch(() => { /* فشل تحديث الخلفية — البيانات المعروضة (القديمة) تفضل زي ما هي */ })
     .finally(() => _inFlight.delete(key));
   _inFlight.set(key, promise);
 }
@@ -2234,8 +2245,12 @@ async function _liveRerender_(page, token){
   const now = Array.from(document.querySelectorAll('#content .tbl-wrap-scroll, #content .tbl-wrap'));
   scrollers.forEach((sc, i) => { const el = (sc.id && document.getElementById(sc.id)) || now[i]; if (el) { el.scrollLeft = sc.l; el.scrollTop = sc.t; } });
 }
+let _liveLastPollAt = 0;
 async function _livePollCv_(silent){
   if (DEMO_MODE || !_authGet('lm_loggedIn') || typeof API_URL === 'undefined') return;
+  const now = Date.now();
+  if (!silent && (now - _liveLastPollAt) < 20000) return;
+  _liveLastPollAt = now;
   try {
     const d = await _apiFetch(API_URL + '?action=getBuildInfo&_r=' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), undefined, undefined, 'low');
     if (!d || d.cv === undefined || d.cv === null) return; // سيرفر قديم من غير cv — بنكتفي بالتحديث بين التابات
@@ -2253,15 +2268,13 @@ document.addEventListener('input', ev => {
   if (t.type === 'date' || t.classList.contains('d-sel-cb') || t.closest('.adv-filter, .p-filter-tabs, [id*="filter" i], [id*="search" i]')) return; // فلاتر وبحث مش شغل بيتحفظ
   if (t.closest('form, table, .panel')) _liveDirty = true;
 }, true);
-setInterval(() => { if (_livePending || (_liveNeedsRender && _liveCanRefreshNow_())) _liveRefresh_(); }, 2500);
-setInterval(() => { if (!document.hidden) _livePollCv_(); }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (_livePending) _liveRefresh_(); _livePollCv_(); _appCheckUpdate_(); } });
+setInterval(() => { if (_livePending || (_liveNeedsRender && _liveCanRefreshNow_())) _liveRefresh_(); }, 5000);
+setInterval(() => { if (!document.hidden) _livePollCv_(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (_livePending) _liveRefresh_(); _livePollCv_(); } });
 
-/* ================= تحديث الكود لوحده (2026-10-25) =================
- * أي نسخة جديدة من الموقع تترفع على GitHub بتتفتح لوحدها في كل التابات المفتوحة من غير ريفرش يدوي:
- * كل دقيقة بنجيب index.html طازة ونقارن الكود اللي فيها بالكود اللي الصفحة شغالة بيه فعلًا.
- * لو اتغير، الصفحة بتعمل Reload لوحدها — بس لو إنت مش بتكتب ومفيش بوكس مفتوح؛ غير كده بيظهر
- * شريط صغير وبيستنى لحد ما تخلص. */
+/* ================= تحديث الكود بهدوء (بدون Reload إجباري) =================
+ * كل 10 دقايق بنشيك لو في نسخة جديدة من الموقع اترفعت على GitHub.
+ * لو في تحديث، بيظهر شريط صغير بزرار "حدّث دلوقتي" من غير ما يعمل Reload لوحده. */
 let _appLastText = null, _appUpdatePending = false;
 function _appMainScript_(doc){
   let best = '';
@@ -2276,7 +2289,7 @@ function _appReload_(){
   location.replace(location.pathname + '?v=' + Date.now().toString(36) + location.hash);
 }
 async function _appCheckUpdate_(){
-  if (_appUpdatePending) return _appTryReload_();
+  if (_appUpdatePending || document.hidden) return;
   if (!/^https?:$/.test(location.protocol)) return;
   try {
     const r = await fetch(location.pathname + '?_v=' + Date.now().toString(36), { cache: 'no-store' });
@@ -2290,26 +2303,16 @@ async function _appCheckUpdate_(){
 }
 function _appTryReload_(){
   if (!_appUpdatePending) return;
-  const a = document.activeElement;
-  const typing = a && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && !/^(button|submit|checkbox|radio|date)$/i.test(a.type || '')));
-  const blocked = typing || _liveDirty || _liveBusy || (typeof _dTodayBusy !== 'undefined' && _dTodayBusy) || document.querySelector('[id$="Modal"].open, .d-quick-popover.open, .d-suggest-popover.open');
-  if (!blocked) {
-    // حماية من لوب: منعملش Reload لوحده أكتر من مرة كل 5 دقايق
-    let last = 0; try { last = Number(sessionStorage.getItem('lm_app_reload_at')) || 0; } catch (e) {}
-    if (Date.now() - last > 300000) { _appReload_(); return; }
-  }
   let bar = document.getElementById('appUpdateBar');
   if (!bar) {
     bar = document.createElement('div');
     bar.id = 'appUpdateBar';
     bar.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:99999;background:#1E1A15;color:#fff;border-radius:12px;padding:9px 14px;font-size:13px;font-weight:700;display:flex;gap:10px;align-items:center;box-shadow:0 6px 24px rgba(0,0,0,.25);';
-    bar.innerHTML = '🔄 فيه تحديث جديد للموقع — هيتحدث لوحده أول ما تخلص <button type="button" style="border:none;border-radius:8px;padding:5px 10px;font:inherit;cursor:pointer;background:#B8975A;color:#1E1A15;" onclick="_appReload_()">حدّث دلوقتي</button>';
+    bar.innerHTML = '🔄 فيه تحديث جديد للموقع <button type="button" style="border:none;border-radius:8px;padding:5px 10px;font:inherit;cursor:pointer;background:#B8975A;color:#1E1A15;" onclick="_appReload_()">حدّث دلوقتي</button>';
     document.body.appendChild(bar);
   }
 }
-setInterval(_appCheckUpdate_, 60000);
-setInterval(() => { if (_appUpdatePending) _appTryReload_(); }, 2500);
-setTimeout(_appCheckUpdate_, 15000);
+setInterval(_appCheckUpdate_, 600000);
 /* DEMO-BEGIN */
 /* ================= النسخة التجريبية — التشغيل =================
  * زرار "جرّب نسخة تجريبية" في صفحة الدخول بيفتح الموقع كله بأرقام وهمية (DEMO تحت).
@@ -3648,11 +3651,10 @@ window.addEventListener('offline', () => {
 // فعليًا 4 ثواني متواصلة قبل ما نعمل reload، ولو قطع تاني في الأثناء (offline فوق)
 // بيتلغي الجدول ونرجع نستنى تاني — فمفيش ريلود إلا لما النت يبقى مستقر فعلاً.
 window.addEventListener('online', () => {
-  if (_onlineReloadTimer) clearTimeout(_onlineReloadTimer);
-  _onlineReloadTimer = setTimeout(() => {
-    _onlineReloadTimer = null;
-    if (navigator.onLine) location.reload();
-  }, 4000);
+  if (_onlineReloadTimer) { clearTimeout(_onlineReloadTimer); _onlineReloadTimer = null; }
+  const b = document.getElementById('liveBadge');
+  if (b) { b.textContent = _authGet('lm_userName') || 'متصل'; b.style.background = ''; b.style.color = ''; }
+  if (typeof _livePollCv_ === 'function') _livePollCv_(true);
 });
 // الأسبوع عندنا بيبدأ السبت وينتهي الخميس (الجمعة أجازة) — بيرجع {from, to} لأقرب سبت وخميس اللي بعده
 function currentWeekRange(){
@@ -3920,13 +3922,10 @@ function showError(err){
   }
   if (_isNetworkError(msg)) {
     document.getElementById('content').innerHTML = `<div class="panel"><div class="msg err" style="display:block;">
-      ⚠️ السبب مفيش اتصال بالإنترنت دلوقتي. هتترفريش الصفحة تلقائيًا أول ما النت يرجع.
+      ⚠️ مفيش اتصال بالإنترنت دلوقتي. أول ما النت يرجع اضغط:
+      <button type="button" class="btn btn-primary" style="margin-right:8px;" onclick="if(_currentPage&&PAGES[_currentPage])goPage(_currentPage);else location.reload();">إعادة المحاولة</button>
     </div></div>`;
-    // بعض الأجهزة بتاخد وقت تبعت حدث "online" فعليًا حتى بعد ما النت يرجع، فبنعمل
-    // فحص احتياطي كل 3 ثواني: أول ما navigator.onLine يبقى true تاني، نعمل reload.
-    if (!window._netRetryTimer) {
-      window._netRetryTimer = setInterval(() => { if (navigator.onLine) { clearInterval(window._netRetryTimer); location.reload(); } }, 3000);
-    }
+    if (window._netRetryTimer) { clearInterval(window._netRetryTimer); window._netRetryTimer = null; }
     return;
   }
   const contentEl = document.getElementById('content');
@@ -20837,18 +20836,35 @@ async function matHistDoDelete(usageId){
     let tx = Math.round(Math.min(0, (wr.left + wrap.clientLeft + wrap.clientWidth) - (first.getBoundingClientRect().right - cur)));
     cells.forEach(c => { c.style.transform = tx ? `translateX(${tx}px)` : ''; c.dataset.lmTx = tx; });
   }
-  function scrollerOf(el){ for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) { if (/auto|scroll/.test(getComputedStyle(n).overflowX)) return n; } return null; }
-  document.addEventListener('scroll', e => { const t = e.target; if (t && t.nodeType === 1 && t.querySelector('.lm-stick')) fix(t); }, true);
-  // الجداول بتترسم من جديد كتير (فيتش/تحديد خلية) — لو السكرول متحرك نرجّع الأسامي مكانها
+  const _scrollerCache = new WeakMap();
+  function scrollerOf(el){
+    if (_scrollerCache.has(el)) return _scrollerCache.get(el);
+    let found = null;
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(n).overflowX)) { found = n; break; }
+    }
+    _scrollerCache.set(el, found);
+    return found;
+  }
+  document.addEventListener('scroll', e => { const t = e.target; if (t && t.nodeType === 1 && t.querySelector && t.querySelector('.lm-stick')) fix(t); }, true);
+  // نتابع فقط داخل #content (مش body كله) وبنتجاهل أي تحديث مفيهوش خلايا .lm-stick
   let raf = 0;
+  const target = document.getElementById('content') || document.body;
   new MutationObserver(() => {
     if (raf) return;
     raf = requestAnimationFrame(() => { raf = 0;
+      const sticks = target.querySelectorAll('.lm-stick');
+      if (!sticks.length) return;
       const seen = new Set();
-      document.querySelectorAll('.lm-stick').forEach(c => { const w = scrollerOf(c); if (w && !seen.has(w)) { seen.add(w); fix(w); } });
+      sticks.forEach(c => { const w = scrollerOf(c); if (w && !seen.has(w)) { seen.add(w); fix(w); } });
     });
-  }).observe(document.body, { childList: true, subtree: true });
-  window.addEventListener('resize', () => document.querySelectorAll('.lm-stick').forEach(c => { const w = scrollerOf(c); if (w) fix(w); }));
+  }).observe(target, { childList: true, subtree: true });
+  window.addEventListener('resize', () => {
+    const sticks = target.querySelectorAll('.lm-stick');
+    if (!sticks.length) return;
+    const seen = new Set();
+    sticks.forEach(c => { const w = scrollerOf(c); if (w && !seen.has(w)) { seen.add(w); fix(w); } });
+  });
 })();
 </script>
 <script>
