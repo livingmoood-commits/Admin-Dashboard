@@ -861,6 +861,12 @@
   td.mc-add{ color:var(--green); font-weight:700; }
   td.mc-draw{ color:#8a6408; font-weight:700; }
   td.mc-net{ color:var(--dark); font-weight:800; }
+  td.mc-net-neg{ color:#c0392b !important; background:#fde8e8 !important; font-weight:800; }
+  td.mc-net-unpaid{ color:#1e7e34 !important; background:#e6f4ea !important; font-weight:800; }
+  .pay-carry-badge{ display:inline-block; margin-top:3px; padding:1px 6px; border-radius:6px; font-size:10.5px; font-weight:700; cursor:pointer; border:none; font-family:inherit; }
+  .pay-carry-badge.neg{ background:#f8d7da; color:#a71d2a; }
+  .pay-carry-badge.pos{ background:#d4edda; color:#155724; }
+  .pay-carry-badge.adv{ background:#fff3cd; color:#856404; }
 
   .filters{ display:flex; gap:9px; flex-wrap:wrap; margin-bottom:16px; align-items:center; }
   .moves-filter{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
@@ -6577,24 +6583,148 @@ function payrollBuildMonthlyEmpReportPdfHtml_(data){
   </div></body></html>`;
 }
 
+function payrollFmtMoney_(n){
+  const num = Number(n) || 0;
+  const abs = Math.abs(num).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return num < -0.005 ? '-' + abs : abs;
+}
+
+function payrollOpenCarryoverReportModal_(data, onlyName){
+  const map = (data && data.carryoverByName) || {};
+  const names = onlyName ? [onlyName] : Object.keys(map).filter(nm => {
+    const c = map[nm];
+    return c && (c.rawNet < -0.005 || c.unpaidZeroWd || Math.abs(c.prevCarryover) > 0.005 || c.prevAdv > 0);
+  });
+  const title = onlyName
+    ? `📋 تقرير ترحيل وحساب: ${qEsc(onlyName)}`
+    : `📋 تقرير الترحيل — ${qEsc(data.sheetName)}`;
+  const body = names.length ? names.map(nm => {
+    const c = map[nm];
+    if (!c) return '';
+    const p = c.prevInfo;
+    const isNeg = c.rawNet < -0.005;
+    const statusBadge = isNeg
+      ? `<span style="background:#fde8e8;color:#c0392b;padding:2px 8px;border-radius:8px;font-size:12px;font-weight:700;">سحب بزيادة — يترحّل للشهر القادم (${payrollFmtMoney_(c.rawNet)})</span>`
+      : (c.unpaidZeroWd
+        ? `<span style="background:#e6f4ea;color:#1e7e34;padding:2px 8px;border-radius:8px;font-size:12px;font-weight:700;">مقبضش ومسحبش — مستحقات تُرحّل للشهر القادم</span>`
+        : '');
+    const reasonHtml = c.prevCarryType === 'overdraw'
+      ? `<div style="background:#fde8e8;color:#a71d2a;padding:8px 10px;border-radius:8px;margin:8px 0;font-size:12.5px;font-weight:700;">
+           ⬇️ اتخصم <strong>${payrollFmtMoney_(Math.abs(c.prevCarryover))} ج</strong> من الشهر ده لأن الموظف سحب بزيادة في <strong>${qEsc(c.prevMonthLabel)}</strong> (الصافي كان ${payrollFmtMoney_(p ? p.prevRawNet : c.prevCarryover)} ج).
+         </div>`
+      : (c.prevCarryType === 'unpaid'
+        ? `<div style="background:#e6f4ea;color:#155724;padding:8px 10px;border-radius:8px;margin:8px 0;font-size:12.5px;font-weight:700;">
+             ⬆️ اترحّل <strong>+${payrollFmtMoney_(c.prevCarryover)} ج</strong> من <strong>${qEsc(c.prevMonthLabel)}</strong> لأن الموظف مقبضش ومسحبش حاجة الشهر اللي فات.
+           </div>`
+        : '');
+    const wdItems = (p && Array.isArray(p.prevWithdrawalItems)) ? p.prevWithdrawalItems : [];
+    const wdTable = wdItems.length
+      ? `<div style="margin-top:8px;">
+           <div style="font-size:12px;font-weight:700;margin-bottom:4px;">تفاصيل المسحوبات في ${qEsc(c.prevMonthLabel)} (سحب إيه وإمتى):</div>
+           <table style="width:100%;border-collapse:collapse;font-size:12px;">
+             <thead><tr style="background:#f3efea;">
+               <th style="padding:5px;border:1px solid #e0d8cc;">اليوم</th>
+               <th style="padding:5px;border:1px solid #e0d8cc;">التاريخ</th>
+               <th style="padding:5px;border:1px solid #e0d8cc;">النوع</th>
+               <th style="padding:5px;border:1px solid #e0d8cc;">المبلغ</th>
+               <th style="padding:5px;border:1px solid #e0d8cc;">ملاحظة</th>
+             </tr></thead>
+             <tbody>${wdItems.map(it => `
+               <tr>
+                 <td style="padding:4px 6px;border:1px solid #e0d8cc;text-align:center;">${qEsc(it.header || '—')}</td>
+                 <td style="padding:4px 6px;border:1px solid #e0d8cc;text-align:center;direction:ltr;">${qEsc(it.date || '—')}</td>
+                 <td style="padding:4px 6px;border:1px solid #e0d8cc;text-align:center;">${qEsc(it.type || '—')}</td>
+                 <td style="padding:4px 6px;border:1px solid #e0d8cc;text-align:center;font-weight:700;color:#8a6408;">${payrollFmtMoney_(it.amount)}</td>
+                 <td style="padding:4px 6px;border:1px solid #e0d8cc;">${qEsc(it.note || '—')}</td>
+               </tr>`).join('')}
+             </tbody>
+           </table>
+         </div>`
+      : (p ? `<div style="font-size:12px;color:var(--muted);margin-top:6px;">مفيش أي مسحوبات مسجلة في ${qEsc(c.prevMonthLabel)}.</div>` : '');
+    return `
+      <div style="border:1.5px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;background:#fff;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:15px;">${qEsc(nm)}</strong>
+          ${statusBadge}
+        </div>
+        ${reasonHtml}
+        <div style="font-size:12.5px;margin-top:6px;line-height:1.9;background:#faf8f4;padding:8px 10px;border-radius:8px;">
+          الأساسي (بعد ${c.abs} غياب): <strong>${payrollFmtMoney_(c.base)}</strong>
+          ${c.dayDedVal ? ` − خصم أيام: <strong>${payrollFmtMoney_(c.dayDedVal)}</strong>` : ''}
+          ${c.overtime ? ` + أوفر تايم: <strong>${payrollFmtMoney_(c.overtime)}</strong>` : ''}
+          ${c.add ? ` + إضافات: <strong>${payrollFmtMoney_(c.add)}</strong>` : ''}
+          ${c.ded ? ` − خصومات: <strong>${payrollFmtMoney_(c.ded)}</strong>` : ''}
+          − مسحوبات الشهر ده: <strong style="color:#8a6408;">${payrollFmtMoney_(c.wd)}</strong>
+          ${c.prevAdv ? ` − سلفة ش ق من ${qEsc(c.prevMonthLabel)}: <strong style="color:#856404;">${payrollFmtMoney_(c.prevAdv)}</strong>` : ''}
+          ${c.prevCarryover ? ` ${c.prevCarryover < 0 ? '−' : '+'} مرحّل من ${qEsc(c.prevMonthLabel)}: <strong style="color:${c.prevCarryover < 0 ? '#c0392b' : '#1e7e34'};">${payrollFmtMoney_(Math.abs(c.prevCarryover))}</strong>` : ''}
+          <br>
+          = <strong>صافي الشهر: <span style="color:${c.rawNet < -0.005 ? '#c0392b' : (c.unpaidZeroWd ? '#1e7e34' : 'inherit')};">${payrollFmtMoney_(c.rawNet)} ج</span></strong>
+        </div>
+        ${wdTable}
+      </div>`;
+  }).join('') : '<div class="empty">مفيش أي موظف عليه عجز أو ترحيل أو مستحقات غير مسحوبة في الشهر ده.</div>';
+  openCardModal(`
+    <div class="cd-head"><h3>${title}</h3><button class="cd-close" onclick="closeCardModal()">&times;</button></div>
+    <div style="max-height:70vh;overflow-y:auto;">${body}</div>
+  `);
+}
+
 function payrollRenderMonthlyTable_(box, data){
   PAYSTATE._flatHeaders = data.summaryHeaders;
-  const bodyRows = data.rows.map((r, empIdx) => `
-    <tr data-emp="${qEsc(r.name)}">
-      <td class="pay-emp-name lm-stick" data-emp="${qEsc(r.name)}" style="position:relative;background:var(--white);font-weight:700;z-index:1;">${qEsc(r.name)}</td>
-      ${r.dayCells.map((v, i) => payrollDayCellHtml_(r.row, data.dayStart + i, v, empIdx, i, (data.dayDates||[])[i], r.name, (r.dayNotes||[])[i])).join('')}
-      ${r.summaryCells.map((v, si) => `<td class="sm-cell ${summaryCellClass(data.summaryHeaders[si], v)}" data-sum-idx="${si}">${qEsc(v)}</td>`).join('')}
-    </tr>`).join('');
+  const carryMap = data.carryoverByName || {};
+  const netIdx = data.summaryHeaders.findIndex(h => /صافي/.test(h));
+  let hasCarryAlert = false;
+  let computedNetTotal = 0;
+
+  const bodyRows = data.rows.map((r, empIdx) => {
+    const ci = carryMap[String(r.name || '').trim()] || null;
+    if (ci && (ci.rawNet < -0.005 || ci.unpaidZeroWd || Math.abs(ci.prevCarryover) > 0.005 || ci.prevAdv > 0)) hasCarryAlert = true;
+    const sumCells = r.summaryCells.map((v, si) => {
+      if (si === netIdx && ci) {
+        const net = ci.rawNet;
+        computedNetTotal += net;
+        const cls = net < -0.005 ? 'mc-net-neg' : (ci.unpaidZeroWd ? 'mc-net-unpaid' : 'mc-net');
+        let badges = '';
+        if (ci.prevCarryType === 'overdraw') {
+          badges += `<div><button type="button" class="pay-carry-badge neg" onclick="payrollOpenCarryoverReportModal_(PAYSTATE.data, '${qEsc(r.name).replace(/'/g, '&#39;')}')">مرحل: ${payrollFmtMoney_(ci.prevCarryover)}</button></div>`;
+        } else if (ci.prevCarryType === 'unpaid') {
+          badges += `<div><button type="button" class="pay-carry-badge pos" onclick="payrollOpenCarryoverReportModal_(PAYSTATE.data, '${qEsc(r.name).replace(/'/g, '&#39;')}')">مرحل: +${payrollFmtMoney_(ci.prevCarryover)}</button></div>`;
+        }
+        if (ci.prevAdv > 0) {
+          badges += `<div><button type="button" class="pay-carry-badge adv" onclick="payrollOpenCarryoverReportModal_(PAYSTATE.data, '${qEsc(r.name).replace(/'/g, '&#39;')}')">سلفة: -${payrollFmtMoney_(ci.prevAdv)}</button></div>`;
+        }
+        if (net < -0.005 && !badges) {
+          badges += `<div><button type="button" class="pay-carry-badge neg" onclick="payrollOpenCarryoverReportModal_(PAYSTATE.data, '${qEsc(r.name).replace(/'/g, '&#39;')}')">عجز للشهر القادم</button></div>`;
+        } else if (ci.unpaidZeroWd && !badges) {
+          badges += `<div><button type="button" class="pay-carry-badge pos" onclick="payrollOpenCarryoverReportModal_(PAYSTATE.data, '${qEsc(r.name).replace(/'/g, '&#39;')}')">لم يُسحب — يترحّل</button></div>`;
+        }
+        return `<td class="sm-cell ${cls}" data-sum-idx="${si}" style="direction:ltr;text-align:center;">${payrollFmtMoney_(net)}${badges}</td>`;
+      }
+      return `<td class="sm-cell ${summaryCellClass(data.summaryHeaders[si], v)}" data-sum-idx="${si}">${qEsc(v)}</td>`;
+    }).join('');
+    return `
+      <tr data-emp="${qEsc(r.name)}">
+        <td class="pay-emp-name lm-stick" data-emp="${qEsc(r.name)}" style="position:relative;background:var(--white);font-weight:700;z-index:1;">${qEsc(r.name)}</td>
+        ${r.dayCells.map((v, i) => payrollDayCellHtml_(r.row, data.dayStart + i, v, empIdx, i, (data.dayDates||[])[i], r.name, (r.dayNotes||[])[i])).join('')}
+        ${sumCells}
+      </tr>`;
+  }).join('');
 
   const totalsHtml = data.totals
-    ? `<tr class="tbl-totals-row"><td class="lm-stick" style="position:sticky;">الإجمالي</td>${'<td></td>'.repeat(data.dayHeaders.length)}${data.totals.map((v, si) => `<td data-sum-idx="${si}">${qEsc(v)}</td>`).join('')}</tr>`
+    ? `<tr class="tbl-totals-row"><td class="lm-stick" style="position:sticky;">الإجمالي</td>${'<td></td>'.repeat(data.dayHeaders.length)}${data.totals.map((v, si) => {
+        if (si === netIdx && Object.keys(carryMap).length > 0) {
+          return `<td data-sum-idx="${si}" style="direction:ltr;text-align:center;color:${computedNetTotal < -0.005 ? '#ff9999' : ''};">${payrollFmtMoney_(computedNetTotal)}</td>`;
+        }
+        return `<td data-sum-idx="${si}">${qEsc(v)}</td>`;
+      }).join('')}</tr>`
     : '';
 
   box.innerHTML = `
     <div class="panel">
       <h3 style="margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         <span>${qEsc(data.sheetName)} (${data.rows.length} موظف)</span>
-        <button type="button" class="btn btn-outline btn-sm" id="payMonthlyEmpReportBtn" style="margin-inline-start:auto;">📄 تقرير</button>
+        <button type="button" class="btn btn-outline btn-sm" id="payCarryReportBtn" style="margin-inline-start:auto;${hasCarryAlert ? 'border-color:#c0392b;color:#c0392b;' : ''}">📋 تقرير الترحيل</button>
+        <button type="button" class="btn btn-outline btn-sm" id="payMonthlyEmpReportBtn">📄 تقرير</button>
       </h3>
       <div class="tbl-wrap tbl-wrap-scroll" style="max-height:70vh;">
         <table style="border-collapse:separate;border-spacing:0;">
@@ -6612,6 +6742,8 @@ function payrollRenderMonthlyTable_(box, data){
   payrollQaHighlight_();
   const meBtn = document.getElementById('payMonthlyEmpReportBtn');
   if (meBtn) meBtn.addEventListener('click', () => payrollOpenMonthlyEmpReportModal_(data));
+  const crBtn = document.getElementById('payCarryReportBtn');
+  if (crBtn) crBtn.addEventListener('click', () => payrollOpenCarryoverReportModal_(data, null));
 }
 
 function payrollLegendHtml_(){
@@ -7156,7 +7288,7 @@ function summaryCellClass(header, raw){
   if (/أوفر/.test(h))      return isZero ? '' : 'mc-add';     // ساعات/قيمة الأوفر — أخضر لو فيه قيمة
   if (/مسحوب/.test(h))     return isZero ? '' : 'mc-draw';    // مسحوبات — كهرماني لو فيه قيمة
   if (/سلفة/.test(h))      return isZero ? '' : 'mc-draw';    // سلفة الشهر القادم — كهرماني لو فيه قيمة
-  if (/صافي/.test(h))      return 'mc-net';                   // صافي — دايمًا بارز
+  if (/صافي/.test(h))      return v < -0.005 ? 'mc-net-neg' : 'mc-net'; // صافي — أحمر لو بالسالب
   return '';
 }
 // اسم قديم متسيب لحد ما نتأكد إن مفيش حاجة تانية بتستدعيه بالاسم القديم
