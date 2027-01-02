@@ -1530,6 +1530,7 @@
     <button data-page="projectSpend"><span class="icon">&#128202;</span><span class="label">مصاريف المشاريع</span></button>
     <button data-page="debts"><span class="icon">&#128308;</span><span class="label">ديون</span></button>
     <button data-page="partnerWithdrawals"><span class="icon">&#129309;</span><span class="label">مسحوبات شركاء</span></button>
+    <button data-page="finPosition"><span class="icon">&#9878;</span><span class="label">المركز المالي</span></button>
     <button data-page="archive"><span class="icon">&#128451;</span><span class="label">الأرشيف</span></button>
     <div class="sep"></div>
     <div class="nav-section-label">Work Flow</div>
@@ -3718,6 +3719,7 @@ const PAGES = {
   partnerWithdrawals: { title:'مسحوبات شركاء', sub:'مسحوبات الشركاء التلاتة — عمود لكل واحد، وإجمالي تحت كل عمود + إجمالي كلي', render: renderPartnerWithdrawals },
   taskOrganize:   { title:'تنظيم المهام', sub:'شغل الصنايعية اليومي، خريطة الأسبوع، تايم بلاننج المشاريع، وتقرير يومي/اسبوعي — في صفحة واحدة', render: renderTaskOrganize },
   materials:      { title:'الخامات', sub:'مخزون كل خامة وكل استخدام منها — لأي مشروع وليه', render: renderMaterials },
+  finPosition:    { title:'المركز المالي', sub:'اللي لينا واللي علينا والنقدية — محسوبين من الخزنة والديون وكشوف العملاء', render: renderFinPosition },
   archive:        { title:'الأرشيف', sub:'السنين المقفولة — مفيش حاجة بتتحمل غير لما تفتحها', render: renderArchive },
   projectPlanning:{ title:'بنود المشاريع', sub:'تايم بلاننج — كل بند لكل مشروع، وحالته', render: renderProjectPlanning }
 };
@@ -15108,6 +15110,51 @@ function pwQuick(kind){
   pwSetDateInput_('pwFrom', f.from);
   pwSetDateInput_('pwTo', f.to);
   pwApplyFilter_();
+}
+
+/* ═══════════════════ المركز المالي ═══════════════════ */
+let FIN = null;
+async function renderFinPosition(token, year){
+  const box = document.getElementById('content');
+  token = token === undefined ? _navToken : token;
+  if (DEMO_MODE) { box.innerHTML = '<div class="empty">مش متاح في النسخة التجريبية</div>'; return; }
+  box.innerHTML = '<div class="loading-row">جاري التحميل...</div>';
+  try {
+    const d = await apiGet('getFinancialPosition', year ? { year } : {});
+    if (isStaleNav(token)) return;
+    if (!d || d.error) throw new Error((d && d.error) || 'مفيش رد');
+    FIN = d;
+    const t = d.totals, m = arcMoney_;
+    const sec = (title, body) => `<div class="panel" style="margin-bottom:12px;"><h3 style="margin-bottom:10px;">${title}</h3>${body}</div>`;
+    const total = (label, v) => [`<b>${label}</b>`, `<b>${m(v)}</b>`];
+    const cf = d.months.map(x => { const inn = x.inProjects + x.inOther, out = x.outProjects + x.outOther; return [x.month, m(x.inProjects), m(x.inOther), m(x.outProjects), m(x.outOther), `<b style="color:${inn - out < 0 ? '#c0392b' : '#2e7d4f'};">${m(inn - out)}</b>`]; });
+    const y = Number(d.year);
+    box.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        ${[y - 1, y, y + 1].filter(v => v >= 2026 && v <= new Date().getFullYear()).map(v => `<button type="button" class="btn btn-sm ${v === y ? 'btn-primary' : 'btn-outline'}" onclick="renderFinPosition(undefined, ${v})">${v}</button>`).join('')}
+        <button type="button" class="btn btn-sm btn-outline" onclick="finExport_()">⬇ تصدير Excel</button></div>
+      ${arcKpis_([['الأصول (لينا + نقدية)', m(t.assets)], ['الالتزامات (علينا)', m(t.liabilities)], ['صافي المركز', m(t.net), t.net < 0 ? '#c0392b' : '#2e7d4f']])}
+      <div style="font-size:12px;color:var(--muted);margin-bottom:12px;">في ${d.asOf} · صافي المركز = الأصول − الالتزامات. مش داخل فيه: مخزون الخامات، الأصول الثابتة، المرتبات المستحقة اللي لسه متدفعتش.</div>
+      ${sec('الأصول', arcTable_(['البند', 'المبلغ'], [['النقدية في الخزنة' + (d.treasuryBalance < 0 ? ' (الرصيد ' + m(d.treasuryBalance) + ' — ظاهر في الالتزامات)' : ''), m(d.cash)], ...d.receivables.map(r => ['عميل: ' + qEsc(r.name) + ' <small>(اتسلّم ' + r.date + ')</small>', m(r.remaining)]), total('إجمالي الأصول', t.assets)]))}
+      ${sec('الالتزامات', arcTable_(['الدائن', 'البيان', 'المشروع', 'المتبقي'], [...d.payables.map(p => [qEsc(p.name), qEsc(p.desc), qEsc(p.project), m(p.remaining)]), [...total('إجمالي الالتزامات', t.liabilities).slice(0, 1), '', '', `<b>${m(t.liabilities)}</b>`]]))}
+      ${sec('عقود لسه متسلمتش — مش محسوبة فوق', `<div style="font-size:12.5px;margin-bottom:8px;">الباقي على العملاء <b>${m(t.openContracts)}</b> · المحصّل منهم <b>${m(t.openReceived)}</b> (لو الشغل لسه متعملش، جزء منه دفعات مقدمة مش ربح).</div>` + arcTable_(['العميل', 'العقد', 'المحصّل', 'الباقي'], d.openContracts.map(c => [qEsc(c.name), m(c.total), m(c.received), m(c.remaining)])))}
+      ${sec('التدفقات النقدية ' + d.year, arcTable_(['الشهر', 'داخل — مشاريع', 'داخل — أخرى', 'خارج — مشاريع', 'خارج — أخرى', 'الصافي'], cf))}
+      ${sec('⚠️ فحوصات (' + d.checks.length + ')', d.checks.length ? '<ul style="line-height:2;padding-inline-start:18px;">' + d.checks.map(c => `<li>${qEsc(c)}</li>`).join('') + '</ul>' : '<div class="empty">مفيش ملاحظات</div>')}`;
+  } catch (err) {
+    if (!isStaleNav(token)) box.innerHTML = `<div class="msg err" style="display:block;">خطأ: ${qEsc(err.message || err)}</div>`;
+  }
+}
+function finExport_(){
+  const d = FIN, t = d.totals;
+  const rows = [['المركز المالي', d.asOf], [], ['الأصول'], ['النقدية', d.cash], ...d.receivables.map(r => ['عميل: ' + r.name, r.remaining]), ['إجمالي الأصول', t.assets], [],
+    ['الالتزامات'], ...d.payables.map(p => [p.name + ' — ' + p.desc, p.remaining]), ['إجمالي الالتزامات', t.liabilities], [], ['صافي المركز', t.net], [],
+    ['عقود لم تسلم', 'العقد', 'المحصل', 'الباقي'], ...d.openContracts.map(c => [c.name, c.total, c.received, c.remaining]), [],
+    ['الشهر', 'داخل مشاريع', 'داخل أخرى', 'خارج مشاريع', 'خارج أخرى'], ...d.months.map(x => [x.month, x.inProjects, x.inOther, x.outProjects, x.outOther]), [], ['فحوصات'], ...d.checks.map(c => [c])];
+  const cell = v => { let s = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'المركز المالي ' + d.asOf + '.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 /* ═══════════════════ صفحة الأرشيف ═══════════════════ */
