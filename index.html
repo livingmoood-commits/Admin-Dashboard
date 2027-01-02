@@ -15137,7 +15137,7 @@ function arcGrouped_(tabs){
   const groups = {};
   tabs.forEach((t, i) => (groups[arcMonth_(t).trim()] = groups[arcMonth_(t).trim()] || []).push(i));
   const order = k => k === 'عام' ? -1 : (Number((k.match(/20\d\d/) || [2026])[0]) * 12 + AR_ARC_MONTHS.findIndex(m => k.startsWith(m)));
-  return Object.keys(groups).sort((a, b) => order(b) - order(a)).map(k => `<h4 style="margin:14px 0 8px;">${k}</h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;">${groups[k].map(i => `<button type="button" class="btn btn-outline btn-sm" data-i="${i}" style="padding:10px;">${qEsc(tabs[i])}</button>`).join('')}</div>`).join('');
+  return Object.keys(groups).sort((a, b) => order(b) - order(a)).map(k => `<h4 style="margin:14px 0 8px;">${k}</h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;">${groups[k].map(i => `<button type="button" class="btn btn-outline btn-sm" data-i="${i}" style="padding:10px;">${qEsc(arcTabLabel_(tabs[i]))}</button>`).join('')}</div>`).join('');
 }
 async function arcStep_(load, draw){
   const token = _navToken, box = document.getElementById('content');
@@ -15168,26 +15168,109 @@ function renderArchive(){
     document.getElementById('arcCleanBtn').onclick = arcClean_;
   });
 }
+// أسامي مفهومة لملفات وتابات الأرشيف
+function arcFileLabel_(name){
+  const map = [[/archive/i,'🗄️ نسخ المشاريع المؤرشفة'],[/مصاريف المشاريع/,'🏗️ شيت مصاريف المشاريع والخزنة القديمة'],[/مرتب/,'👷 المرتبات والحضور'],
+    [/يومي/,'🧾 المصاريف اليومية'],[/تكاليف|cost/i,'📦 شيت التكاليف'],[/كوت|quot|تسعير/i,'📝 عروض الأسعار'],[/دائن|مستحق|دفع|pay/i,'💸 الدائنين والمستحقات'],
+    [/admin|dashboard/i,'⚙️ الخزنة والساعات والديون (السيستم)'],[/work|سجل|شغل/i,'🛠️ سجل الشغل اليومي']];
+  const hit = map.find(m => m[0].test(name));
+  return hit ? hit[1] : '📄 ' + name;
+}
+function arcTabLabel_(t){ return String(t).replace(/_/g, ' '); }
+const arcMoney_ = n => fmt(Math.round(Number(n) || 0)) + ' ج';
+function arcKpis_(list){
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0;">${list.map(([t, v, c]) => `<div style="border:1px solid var(--border);border-radius:12px;padding:12px 14px;"><div style="font-size:12px;color:var(--muted);">${t}</div><div style="font-size:20px;font-weight:800;${c ? 'color:' + c + ';' : ''}">${v}</div></div>`).join('')}</div>`;
+}
+function arcTable_(head, rows){
+  return rows.length ? `<div class="tbl-wrap" style="max-height:60vh;overflow:auto;"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(v => `<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">مفيش تسجيلات</div>';
+}
 function arcYear_(year){
   ARC.year = year;
-  arcStep_(() => arcGet_('listArchiveFiles', { year }), (box, d) => {
-    arcPanel_(box, [['→ السنين', renderArchive]], `<h3 style="margin-bottom:10px;">${qEsc(year)} — عايز تشوف إيه؟</h3>` + arcCards_(d.files.map(f => f.name), '📄'));
-    arcPick_(box, i => arcFile_(d.files[i]));
+  arcStep_(() => Promise.all([arcGet_('listArchiveProjects', { year }), arcGet_('listArchiveFiles', { year })]), (box, [p, f]) => {
+    const list = p.projects || [], files = (f.files || []).filter(x => !/archive|تكاليف|cost/i.test(x.name));
+    const sum = k => list.reduce((t, x) => t + x.totals[k], 0);
+    arcPanel_(box, [['→ السنين', renderArchive]], `<h3>📁 سنة ${qEsc(year)}</h3>
+      ${arcKpis_([['عدد المشاريع', list.length], ['إجمالي الإيرادات', arcMoney_(sum('revenue'))], ['إجمالي التكلفة', arcMoney_(sum('totalCost'))], ['الصافي', arcMoney_(sum('net')), sum('net') < 0 ? '#c0392b' : '#2e7d4f']])}
+      <h4 style="margin:18px 0 8px;">🏗️ المشاريع</h4>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;">${list.map((x, i) => `<button type="button" data-p="${i}" style="all:unset;box-sizing:border-box;cursor:pointer;border:1px solid var(--border);border-radius:12px;padding:14px;">
+        <div style="font-weight:800;font-size:15px;">${qEsc(x.name)} ${x.archived ? '<small style="color:var(--muted);">(خلصان)</small>' : ''}</div>
+        <div style="font-size:12.5px;margin-top:8px;line-height:1.9;">إيراد: <b>${arcMoney_(x.totals.revenue)}</b><br>تكلفة: <b>${arcMoney_(x.totals.totalCost)}</b><br>الصافي: <b style="color:${x.totals.net < 0 ? '#c0392b' : '#2e7d4f'};">${arcMoney_(x.totals.net)}</b></div></button>`).join('') || '<div class="empty">مفيش مشاريع</div>'}</div>
+      <h4 style="margin:22px 0 8px;">باقي السجلات</h4>` + arcCards_(files.map(x => arcFileLabel_(x.name)), ''));
+    box.querySelectorAll('[data-p]').forEach(b => b.onclick = () => arcProject_(list[+b.dataset.p].name));
+    arcPick_(box, i => arcFile_(files[i]));
   });
+}
+function arcProject_(name){
+  const year = ARC.year;
+  arcStep_(() => arcGet_('getArchiveProject', { year, name }), (box, p) => {
+    const t = p.totals;
+    arcPanel_(box, [['→ السنين', renderArchive], [year, () => arcYear_(year)]], `<h3>🏗️ ${qEsc(p.name)}</h3>
+      ${arcKpis_([['الإيرادات', arcMoney_(t.revenue)], ['مصاريف', arcMoney_(t.expenses)], ['تكاليف مسجلة', arcMoney_(t.costs)], ['عمالة (' + fmt(Math.round(t.hours)) + ' ساعة)', arcMoney_(t.labor)], ['الصافي', arcMoney_(t.net), t.net < 0 ? '#c0392b' : '#2e7d4f']])}
+      <div id="arcTabs" style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 12px;"></div><div id="arcSec"></div>`);
+    const tabs = [
+      ['💵 المصاريف', p.expenses.length, () => {
+        const groups = {};
+        p.expenses.forEach(e => (groups[pexCat_(e.desc)] = groups[pexCat_(e.desc)] || []).push(e));
+        return Object.entries(groups).map(([k, items]) => [k, items, items.reduce((s, e) => s + e.amount, 0)]).sort((a, b) => b[2] - a[2])
+          .map(([k, items, total]) => `<details style="border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin-bottom:8px;"><summary style="cursor:pointer;font-weight:800;">${k} — ${arcMoney_(total)} <small style="color:var(--muted);">(${items.length} بند)</small></summary>${arcTable_(['التاريخ', 'البند', 'المبلغ'], items.map(e => [qEsc(e.date), qEsc(e.desc), arcMoney_(e.amount)]))}</details>`).join('') || '<div class="empty">مفيش مصاريف</div>';
+      }],
+      ['💰 الإيرادات', p.revenues.length, () => arcTable_(['التاريخ', 'البيان', 'المبلغ'], p.revenues.map(r => [qEsc(r.date), qEsc(r.desc), arcMoney_(r.amount)]))],
+      ['📦 التكاليف', p.costs.length, () => p.costs.map(c => `<details style="border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin-bottom:8px;"><summary style="cursor:pointer;font-weight:800;">${qEsc(c.date)} · ${qEsc(c.name)} — ${arcMoney_(c.total)}</summary>
+          ${c.items.length ? arcTable_(['البند', 'الكمية', 'سعر الوحدة', 'الإجمالي'], c.items.map(m => [qEsc(m.name), m.qty, arcMoney_(m.price), arcMoney_(m.qty * m.price)])) : ''}
+          ${c.labor.length ? arcTable_(['الصنايعي', 'ساعات', 'سهرة', 'التكلفة'], c.labor.map(l => [qEsc(l.employee), l.hours, l.evening, arcMoney_(l.cost)])) : ''}
+          ${c.notes ? `<div style="font-size:12px;color:var(--muted);">${qEsc(c.notes)}</div>` : ''}</details>`).join('') || '<div class="empty">مفيش تكاليف</div>'],
+      ['👷 العمالة', p.labor.length, () => {
+        const by = {};
+        p.labor.forEach(l => { const g = by[l.employee] = by[l.employee] || { h: 0, e: 0, c: 0, n: 0 }; g.h += l.hours; g.e += l.evening; g.c += l.cost; g.n++; });
+        return '<h4>إجمالي كل صنايعي</h4>' + arcTable_(['الصنايعي', 'مرات', 'ساعات', 'سهرة', 'التكلفة'], Object.entries(by).sort((a, b) => b[1].c - a[1].c).map(([n, g]) => [qEsc(n), g.n, +g.h.toFixed(1), +g.e.toFixed(1), arcMoney_(g.c)]))
+          + '<h4 style="margin-top:14px;">بالتاريخ</h4>' + arcTable_(['التاريخ', 'الصنايعي', 'ساعات', 'سهرة', 'التكلفة'], p.labor.slice().sort((a, b) => b.date.localeCompare(a.date)).map(l => [qEsc(l.date), qEsc(l.employee), l.hours, l.evening, arcMoney_(l.cost)]));
+      }],
+      ['🛠️ سجل الشغل', p.log.length, () => arcTable_(['التاريخ', 'الصنايعي', 'التخصص', 'المطلوب', 'التفاصيل', 'الحالة', 'ملاحظات'], p.log.slice().sort((a, b) => b.date.localeCompare(a.date)).map(x => [x.date, x.worker, x.trade, x.task, x.details, x.status, x.notes].map(qEsc)))]
+    ];
+    const bar = document.getElementById('arcTabs');
+    const show = i => {
+      bar.querySelectorAll('button').forEach((b, j) => b.className = 'btn btn-sm ' + (i === j ? 'btn-primary' : 'btn-outline'));
+      document.getElementById('arcSec').innerHTML = tabs[i][2]();
+    };
+    bar.innerHTML = tabs.map(x => `<button type="button">${x[0]} (${x[1]})</button>`).join('');
+    bar.querySelectorAll('button').forEach((b, i) => b.onclick = () => show(i));
+    show(0);
+  });
+}
+// تنضيف الشيت الخام: بنشيل أعمدة الـ id والفاضية، وبنترجم خلايا الـ JSON
+const ARC_KEYS = { employee:'الصنايعي', hours:'ساعات', eveningHours:'سهرة', eveningAmount:'مبلغ السهرة', cost:'التكلفة', name:'البند', item:'البند', desc:'البيان', qty:'الكمية', unitPrice:'السعر', amount:'المبلغ', date:'التاريخ', notes:'ملاحظات' };
+function arcCell_(v){
+  const s = String(v).trim();
+  if (s.startsWith('[') || s.startsWith('{')) {
+    try {
+      return [].concat(JSON.parse(s)).map(o => typeof o !== 'object' ? String(o) : Object.entries(o).filter(([k, x]) => ARC_KEYS[k] && x !== '' && x !== 0).map(([k, x]) => ARC_KEYS[k] + ': ' + (typeof x === 'number' ? +x.toFixed(2) : x)).join('، ')).join(' | ');
+    } catch (e) {}
+  }
+  return s;
+}
+function arcCleanRows_(rows){
+  if (!rows.length) return rows;
+  const uuid = /^(auto-hrs-|[0-9a-f]{8}-[0-9a-f]{4}-)/i;
+  const width = Math.max(...rows.map(r => r.length));
+  const keep = [...Array(width).keys()].filter(c => {
+    const vals = rows.map(r => String(r[c] || '').trim()).filter(Boolean);
+    return vals.length && !vals.some(v => v.toLowerCase() === 'id' || uuid.test(v));
+  });
+  return rows.map(r => keep.map(c => arcCell_(r[c] || ''))).filter(r => r.some(Boolean));
 }
 function arcFile_(file){
   ARC.file = file;
   arcStep_(() => arcGet_('listArchiveTabs', { year: ARC.year, id: file.id }), (box, d) => {
-    arcPanel_(box, [['→ السنين', renderArchive], [ARC.year, () => arcYear_(ARC.year)]], `<h3 style="margin-bottom:10px;">${qEsc(file.name)}</h3>` + arcGrouped_(d.tabs));
+    arcPanel_(box, [['→ السنين', renderArchive], [ARC.year, () => arcYear_(ARC.year)]], `<h3 style="margin-bottom:10px;">${arcFileLabel_(file.name)}</h3>` + arcGrouped_(d.tabs));
     arcPick_(box, i => arcTab_(d.tabs[i]));
   });
 }
 function arcTab_(tab){
   ARC.tab = tab;
   arcStep_(() => arcGet_('getArchiveTab', { year: ARC.year, id: ARC.file.id, tab }), (box, d) => {
-    ARC.rows = d.rows || [];
-    arcPanel_(box, [['→ السنين', renderArchive], [ARC.year, () => arcYear_(ARC.year)], [ARC.file.name, () => arcFile_(ARC.file)]],
-      `<h3>${qEsc(tab)}</h3>${d.truncated ? `<div class="msg err" style="display:block;">معروض أول 3000 صف من ${fmt(d.total)}</div>` : ''}
+    ARC.rows = arcCleanRows_(d.rows || []);
+    arcPanel_(box, [['→ السنين', renderArchive], [ARC.year, () => arcYear_(ARC.year)], [arcFileLabel_(ARC.file.name), () => arcFile_(ARC.file)]],
+      `<h3>${qEsc(arcTabLabel_(tab))}</h3>${d.truncated ? `<div class="msg err" style="display:block;">معروض أول 3000 صف من ${fmt(d.total)}</div>` : ''}
        <input id="arcQ" placeholder="🔍 دوّر بالاسم أو التاريخ أو المشروع..." style="width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;margin:8px 0;">
        <div id="arcCount" style="font-size:12px;color:var(--muted);margin-bottom:6px;"></div>
        <div class="tbl-wrap" style="max-height:65vh;overflow:auto;"><table><tbody id="arcBody"></tbody></table></div>`);
